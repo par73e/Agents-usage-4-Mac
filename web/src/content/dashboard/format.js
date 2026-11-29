@@ -18,15 +18,21 @@ export function percent(part, whole, digits = 1) {
   return (part / whole * 100).toFixed(digits);
 }
 
-// The upper end of a value axis: the smallest round number, 1, 2, 3, 4, 6 or 10
-// times a power of ten, that is not below the tallest bar. The chart library
-// spaces its ticks evenly inside exactly these ends. An end of 2.5 or 5 times a
-// power of ten would get ticks that run past it and are cut off, which leaves
-// the last gap shorter than the others.
+// The upper ends of a value axis, as multiples of a power of ten. Two things
+// have to hold for each. The chart library spaces its ticks evenly inside
+// these: it rounds a step up, so most other ends get a last gap that is
+// shorter. And the axis writes each of their ticks exactly: it keeps one
+// decimal, so 1.35亿 would appear as 1.4亿. That leaves 1 and the multiples of
+// 0.4 up to four (an end of 1.8 has 1.35亿 for its third tick), then 4.5, 6,
+// 8 and 10. No bar falls below three quarters of the way up.
+const AXIS_ENDS = [1, 1.2, 1.6, 2, 2.4, 2.8, 3.2, 3.6, 4, 4.5, 6, 8, 10];
+
+// The upper end of a value axis: the smallest of those ends that is not below
+// the tallest bar.
 export function roundCeiling(value) {
   if (!(value > 0)) return 1;
   const unit = 10 ** Math.floor(Math.log10(value));
-  for (const step of [1, 2, 3, 4, 6, 10]) if (step * unit >= value * (1 - 1e-9)) return step * unit;
+  return (AXIS_ENDS.find(end => end * unit >= value * (1 - 1e-9)) || 10) * unit;
 }
 
 // Wall-clock fields of a moment in a zone, zero-padded.

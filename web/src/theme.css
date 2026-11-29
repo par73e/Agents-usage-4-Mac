@@ -82,10 +82,16 @@
      blue-purple, Claude Code in its orange, Anti Gravity in Google's blue with
      Google's rainbow for the fill of its bars. */
   --agent-codex: light-dark(#5a5bd6, #8d8df0);
-  --agent-codex-fill: linear-gradient(90deg, #4c8df6 0%, #6a5cf0 100%);
+  --agent-codex-start: #4c8df6;
+  --agent-codex-end: #6a5cf0;
+  --agent-codex-fill: linear-gradient(90deg, var(--agent-codex-start) 0%, var(--agent-codex-end) 100%);
   --agent-claude: light-dark(#d97757, #e4936f);
   --agent-claude-fill: var(--agent-claude);
   --agent-antigravity: light-dark(#3b7ef0, #74a6f6);
-  --agent-antigravity-fill: linear-gradient(90deg, #4285f4 0%, #ea4335 34%, #fbbc05 67%, #34a853 100%);
+  --agent-antigravity-start: #4285f4;
+  --agent-antigravity-mid1: #ea4335;
+  --agent-antigravity-mid2: #fbbc05;
+  --agent-antigravity-end: #34a853;
+  --agent-antigravity-fill: linear-gradient(90deg, var(--agent-antigravity-start) 0%, var(--agent-antigravity-mid1) 34%, var(--agent-antigravity-mid2) 67%, var(--agent-antigravity-end) 100%);
   --attention: light-dark(#b76e00, #f0b24a);
 }

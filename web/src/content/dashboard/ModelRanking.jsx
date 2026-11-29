@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Button, SegmentedControl, Switch } from "../../data-app-public.jsx";
 import { PROVIDERS } from "./providers.js";
 import { rankModels } from "./models.js";
+import { agentGradient } from "./agent-colors.js";
 import { short, exact, percent, wallText } from "./format.js";
 import { zoneLabel } from "./date-range.js";
 import { downloadCsv } from "./csv.js";
@@ -39,8 +40,7 @@ export function ModelRanking({ state, provider, applied, merge, onMergeChange })
     </div>
     <p className="usage-rank-note">按当前时间范围（{wallText(applied.start)} ～ {wallText(applied.end)}，{zoneLabel(applied.timezone)}）统计全部{provider.noun}，不随上方的{provider.noun}筛选变化。</p>
     {scope === "all" && <div className="usage-rank-agents">
-      <div className="usage-agents-bar" aria-hidden="true">{agentWhole > 0 && agents.map(agent => totals[agent.key] > 0
-        && <i key={agent.key} className={`usage-agent-${agent.key}`} style={{ width: `${totals[agent.key] / agentWhole * 100}%` }} />)}</div>
+      <div className="usage-agents-bar" aria-hidden="true" style={agentWhole > 0 ? { background: agentGradient(agents.map(agent => ({ agent: agent.key, share: totals[agent.key] }))) } : undefined} />
       <ul className="usage-agents-list">{agents.map(agent => <li key={agent.key}><i className={`usage-agent-${agent.key}`} aria-hidden="true" /><span>{agent.label}</span>
         {entryOf(agent)?.status === "ready" ? <><strong title={exact(totals[agent.key])}>{short(totals[agent.key])}</strong><span>{percent(totals[agent.key], agentWhole) ?? "0.0"}%</span></>
           : <span className={entryOf(agent)?.status === "error" ? "usage-stat-quiet is-error" : "usage-stat-quiet"}>{entryOf(agent)?.status === "empty" ? "没有记录" : "未读到"}</span>}</li>)}</ul>
@@ -50,8 +50,7 @@ export function ModelRanking({ state, provider, applied, merge, onMergeChange })
         <span className="usage-rank-order">{index + 1}</span>
         <span className="usage-rank-name" title={row.writings.join("、")}>{row.title}{merge && row.writings.length > 1 && <small>{row.writings.length} 种写法</small>}</span>
         <span className="usage-rank-track" role="img" aria-label={agents.filter(agent => row.by[agent.key] > 0).map(agent => `${agent.label} ${short(row.by[agent.key])}`).join("，")}>
-          <span className="usage-rank-fill" style={{ width: `${row.tokens / largest * 100}%` }}>{agents.map(agent => row.by[agent.key] > 0
-            && <i key={agent.key} className={`usage-agent-${agent.key}`} style={{ width: `${row.by[agent.key] / row.tokens * 100}%` }} />)}</span></span>
+          <span className="usage-rank-fill" style={{ width: `${row.tokens / largest * 100}%`, background: agentGradient(agents.map(agent => ({ agent: agent.key, share: row.by[agent.key] }))) }} /></span>
         <strong className="usage-rank-value" title={exact(row.tokens)}>{short(row.tokens)}</strong>
         <span className="usage-rank-share">{percent(row.tokens, whole) ?? "0.0"}%</span>
         <span className="usage-rank-count">{exact(row.count)} {countWord}</span>

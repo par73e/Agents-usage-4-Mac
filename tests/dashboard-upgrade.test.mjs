@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {exact, short, percent, roundCeiling, wallText, clockParts} from '../web/src/content/dashboard/format.js';
 import {createRequire} from 'node:module';
-const {getNiceTickValues} = createRequire(import.meta.url)('../web/node_modules/recharts');
+// The chart library's own rule for the ticks of a fixed range, as its axes use it.
+const {getTickValuesFixedDomain} = createRequire(import.meta.url)('../web/node_modules/recharts/lib/util/scale/getNiceTickValues.js');
+// The page's own formatter for the labels of a value axis.
+import {numericAxisFormatter} from '../web/src/charting/chart-theme.js';
 import {splitModelName, modelKey, modelTitle, modelId, groupModels, rankModels} from '../web/src/content/dashboard/models.js';
 import {previousRange, changePercent, quietRange, zoneMinute} from '../web/src/content/dashboard/range-compare.js';
 import {timeTicks, zonedTime, roundUp, axisName} from '../web/src/content/dashboard/time-ticks.js';
@@ -26,17 +29,48 @@ test('a count is written in full under one 万, and in 万 and 亿 above it',()=
   assert.equal(wallText('2026-11-19T16:59'),'11/19 16:59');assert.equal(wallText('2026-11-19'),'11/19');assert.equal(wallText(null),'');
 });
 
-test('the top of a value axis is a round number that is not below the tallest bar',()=>{
-  assert.equal(roundCeiling(91481768),100000000);assert.equal(roundCeiling(22500000),30000000);
-  assert.equal(roundCeiling(74693000),100000000,'75 is not one of the round steps');assert.equal(roundCeiling(25100000),30000000);
-  assert.equal(roundCeiling(7500),10000);assert.equal(roundCeiling(20000000),20000000);
-  assert.equal(roundCeiling(3000),3000);assert.equal(roundCeiling(3001),4000);assert.equal(roundCeiling(4999999),6000000);
+test('the top of a value axis is not below the tallest bar and leaves little room above it',()=>{
+  assert.equal(roundCeiling(103000000),120000000,'a bar just over a hundred million no longer gets an axis that reaches two hundred');
+  assert.equal(roundCeiling(91481768),100000000);assert.equal(roundCeiling(22500000),24000000);assert.equal(roundCeiling(74693000),80000000);
+  assert.equal(roundCeiling(25100000),28000000);assert.equal(roundCeiling(4100000),4500000);assert.equal(roundCeiling(7500),8000);
+  assert.equal(roundCeiling(20000000),20000000);assert.equal(roundCeiling(3000),3200);assert.equal(roundCeiling(3001),3200);assert.equal(roundCeiling(4999999),6000000);
   assert.equal(roundCeiling(0),1);assert.equal(roundCeiling(-5),1);
-  // Every end from 100 up is one the chart library spaces ticks evenly inside; a count of tokens is never smaller.
-  for (let power = 2; power < 9; power++) for (const step of [1, 2, 3, 4, 6, 10]) {
-    const top = step * 10 ** power, ticks = getNiceTickValues([0, top], 5, true);
-    assert.ok(ticks.every(tick => tick <= top), `${top}: a tick runs past the end`);
+  // From a hundred up, a count of tokens never ends lower than three quarters of the way up.
+  for (let power = 2; power < 13; power++) for (let step = 1; step < 1000; step++) {
+    const bar = step / 100 * 10 ** power, top = roundCeiling(bar);
+    assert.ok(top >= bar * (1 - 1e-9) && top <= bar * 1.34, `${bar}: top ${top}`);
   }
+});
+
+test('the chart library spaces its ticks evenly inside every end the axis can take, and each tick is written as it is',()=>{
+  const ticksOf = (top, tickCount = 5) => getTickValuesFixedDomain([0, top], tickCount, true, "adaptive");
+  const evenly = top => {
+    const ticks = ticksOf(top);
+    return ticks.length >= 4 && ticks.at(-1) === top
+      && ticks.slice(1).every((tick, i) => Math.abs(tick - ticks[i] - (ticks[1] - ticks[0])) < 1e-6 * ticks[1]);
+  };
+  // The same number with every digit it has, in the notation the axis uses for it.
+  const asWritten = (value, top) => new Intl.NumberFormat("zh-CN", { notation: top < 10000 ? "standard" : "compact", maximumFractionDigits: 6 }).format(value);
+  const exact = top => { const ticks = ticksOf(top), written = numericAxisFormatter(ticks, { locale: "zh-CN" }); return ticks.every(tick => written(tick) === asWritten(tick, top)); };
+  const ends = new Set();
+  // As multiples of their own power of ten.
+  for (let power = 2; power < 13; power++) for (let step = 1; step < 1000; step++) {
+    const bar = step / 100 * 10 ** power;
+    ends.add(Number((roundCeiling(bar) / 10 ** Math.floor(Math.log10(bar))).toFixed(2)));
+  }
+  assert.deepEqual([...ends].sort((a, b) => a - b), [1, 1.2, 1.6, 2, 2.4, 2.8, 3.2, 3.6, 4, 4.5, 6, 8, 10]);
+  for (let power = 2; power < 13; power++) for (const end of ends) {
+    assert.ok(evenly(end * 10 ** power), `${end}e${power}`);
+    assert.ok(exact(end * 10 ** power), `${end}e${power}`);
+  }
+  assert.deepEqual(ticksOf(1.2e8), [0, 3e7, 6e7, 9e7, 1.2e8]);
+  // An end a tenth off gets a last gap that is shorter than the others.
+  assert.equal(evenly(1.1e8), false);
+  // An end two tenths from its neighbours is spaced evenly, but the axis keeps
+  // one decimal: its third tick, 1.05亿, would read 1.1亿. So 1.4 is not an end.
+  assert.deepEqual(ticksOf(1.4e8), [0, 3.5e7, 7e7, 1.05e8, 1.4e8]);
+  assert.equal(numericAxisFormatter(ticksOf(1.4e8), { locale: "zh-CN" })(1.05e8), '1.1亿');
+  assert.equal(exact(1.4e8), false);
 });
 
 test('a model is the part of its name after the last slash',()=>{

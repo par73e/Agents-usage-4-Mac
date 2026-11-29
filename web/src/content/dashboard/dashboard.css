@@ -142,7 +142,6 @@
 /* The share of each agent in the range, above the combined ranking: one bar split by agent, then a line for each. */
 .usage-rank-agents { display:grid; gap:9px; margin:0 0 14px; }
 .usage-agents-bar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--chart-neutral-fill); }
-.usage-agents-bar i { display:block; height:100%; }
 .usage-agents-list { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px 22px; font-size:12px; color:var(--secondary); }
 .usage-agents-list li { display:inline-flex; align-items:center; gap:7px; }
 .usage-agents-list i { width:10px; height:10px; border-radius:3px; flex:none; }
@@ -194,8 +193,7 @@
 .usage-rank-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); font-weight:500; text-align:left; }
 .usage-rank-name small { margin-left:7px; font-size:10px; font-weight:400; color:var(--secondary); }
 .usage-rank-track { display:block; height:12px; border-radius:4px; background:var(--chart-neutral-fill); overflow:hidden; }
-.usage-rank-fill { display:flex; height:100%; min-width:2px; border-radius:4px; overflow:hidden; }
-.usage-rank-fill i { display:block; height:100%; }
+.usage-rank-fill { display:block; height:100%; min-width:2px; border-radius:4px; }
 .usage-rank-value { color:var(--text); font-weight:500; text-align:right; font-variant-numeric:tabular-nums; }
 .usage-rank-share,.usage-rank-count { color:var(--secondary); text-align:right; font-variant-numeric:tabular-nums; }
 .usage-rank-more { margin-top:12px; font-size:11px; }
