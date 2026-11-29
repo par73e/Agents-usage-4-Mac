@@ -193,7 +193,9 @@
 .usage-rank-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); font-weight:500; text-align:left; }
 .usage-rank-name small { margin-left:7px; font-size:10px; font-weight:400; color:var(--secondary); }
 .usage-rank-track { display:block; height:12px; border-radius:4px; background:var(--chart-neutral-fill); overflow:hidden; }
-.usage-rank-fill { display:block; height:100%; min-width:2px; border-radius:4px; }
+/* A fill is coloured in one of two ways: the task ranking puts an <i> of the agent's colour inside it, the model ranking carries the colour itself. The <i> needs a box of its own; without that rule the bar is invisible. */
+.usage-rank-fill { display:flex; height:100%; min-width:2px; border-radius:4px; overflow:hidden; }
+.usage-rank-fill i { display:block; height:100%; }
 .usage-rank-value { color:var(--text); font-weight:500; text-align:right; font-variant-numeric:tabular-nums; }
 .usage-rank-share,.usage-rank-count { color:var(--secondary); text-align:right; font-variant-numeric:tabular-nums; }
 .usage-rank-more { margin-top:12px; font-size:11px; }
