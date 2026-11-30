@@ -1,4 +1,4 @@
-"""Read-only Antigravity Pulse usage ledger parser."""
+"""Read-only parsers for Anti Gravity's local usage: the IDE's Antigravity Pulse ledger and the CLI's transcripts."""
 from __future__ import annotations
 from collections import Counter
 from contextlib import closing
@@ -11,9 +11,12 @@ import sqlite3
 from .local import LocalProvider, ParsedFiles, count
 
 EFFORTS={'none','minimal','low','medium','high','xhigh','max','ultra'}
+# The ledger writes "XHigh", not "Xhigh".
+EFFORT_TITLES={'xhigh':'XHigh'}
 LABEL=re.compile(r'^(.*) \(([^()]*)\)$')
 UTC=timezone.utc
 DEFAULT_TITLES=Path('~/.gemini/antigravity/conversation_summaries.db')
+DEFAULT_CLI=Path('~/.gemini/antigravity-cli')
 
 
 class Titles:
@@ -69,15 +72,45 @@ def split_label(label):
     return label.strip() or 'unknown','unknown'
 
 
+def model_label(identifier):
+    """``"gemini-4-hydrogen-high"`` becomes ``"Gemini 4 Hydrogen (High)"`` and
+    ``"claude-opus-5-5-medium"`` becomes ``"Claude Opus 5.5 (Medium)"``.
+
+    A CLI transcript names a model by its id, the IDE's ledger by this label.
+    The id is written the ledger's way, so that what one model used in the IDE
+    and in the CLI is ranked under one name. Only a known effort name at the
+    end is an effort. A ``tiered`` before it is left out, as the ledger leaves
+    it out, and numbers that follow numbers are one version (``5-5`` is ``5.5``).
+    """
+    if not isinstance(identifier,str):return None
+    parts=identifier.strip().split('-')
+    effort=parts.pop() if len(parts)>1 and parts[-1].lower() in EFFORTS else None
+    if parts and parts[-1]=='tiered':parts.pop()
+    if not parts:return identifier.strip()
+    words=[];version=''
+    for part in reversed(parts):
+        if part.isdigit():version=part+('.'+version if version else '')
+        else:
+            if version:words.append(version);version=''
+            words.append(part)
+    if version:words.append(version)
+    name=' '.join(part[:1].upper()+part[1:] for part in reversed(words))
+    return f'{name} ({EFFORT_TITLES.get(effort,effort.capitalize())})' if effort else name
+
+
 class Provider(LocalProvider):
     key='antigravity'
     session_kind='任务'
 
-    def __init__(self, root=None, titles=None):
+    def __init__(self, root=None, titles=None, cli=None):
         super().__init__()
         self.root=(root or Path.home()/'.gemini/antigravity/sidecar_data/antigravity-pulse/panel/data/usage-v1').expanduser()
         self.files=ParsedFiles()
         self.titles=Titles(titles)
+        # The CLI keeps no ledger of its own. What it used is written in the transcript of each of its conversations.
+        self.cli=Path(cli or DEFAULT_CLI).expanduser()
+        self.cli_files=ParsedFiles()
+        self.cli_titles=Titles(self.cli/'conversation_summaries.db')
 
     def _name(self,ledger,names):
         """The name of one task: the name given to its conversation, or its parent's
@@ -107,7 +140,76 @@ class Provider(LocalProvider):
             rows.extend(result['rows'])
             stats['partial_records']+=result['partial']
         if paths and not self.titles.readable:stats['titles_unavailable']=1
-        return rows,len(paths),stats
+        # One CLI conversation is one task, named from the CLI's own list of conversations.
+        conversations=self._cli_conversations()
+        cli_names=self.cli_titles.read()
+        for folder,files in conversations:
+            thread='cli-'+folder.name;merged={};partial=set()
+            for path in files:
+                result,fresh=self.cli_files.parse(path,lambda path:self._read_cli(path,thread))
+                if not fresh:stats['unreadable_files']+=1
+                for row in (result or {}).get('rows',[]):merged[row['response_id']]=row
+                partial.update((result or {}).get('partial',()))
+            if not merged:continue
+            named=self._name(hashlib.sha256(folder.name.encode()).hexdigest(),cli_names)
+            if named:title,kind=named
+            else:title,kind=f'任务 {folder.name[-8:]}',self.session_kind;stats['untitled_tasks']+=1
+            for row in merged.values():row['title']=title;row['kind']=kind
+            rows.extend(merged.values())
+            stats['partial_records']+=len(partial);stats['cli_tasks']+=1;stats['cli_records']+=len(merged)
+        if conversations and not self.cli_titles.readable:stats['titles_unavailable']=1
+        return rows,len(paths)+len(conversations),stats
+
+    def _cli_conversations(self):
+        """``[(folder of a conversation, the files that hold its transcript)]``, for the conversations that have one.
+
+        Next to a conversation's transcript the CLI keeps numbered copies of it
+        under ``chunks/transcript/``. They hold the same responses, which are
+        kept once. ``transcript_full`` is not read: it has the same responses
+        with their text untruncated.
+        """
+        brain=self.cli/'brain'
+        found=[]
+        for folder in sorted(p for p in brain.iterdir() if p.is_dir()) if brain.is_dir() else []:
+            logs=folder/'.system_generated/logs';main=logs/'transcript.jsonl'
+            files=([main] if main.is_file() else [])+sorted((logs/'chunks/transcript').glob('*.jsonl'))
+            if files:found.append((folder,files))
+        return found
+
+    def _read_cli(self,path,thread):
+        """The model responses in one transcript, and the ones with a number missing.
+
+        Of a line only its time, its three numbers and the id of its model are
+        kept; what was said in the conversation is not read into the index.
+        The IDE's ledger leaves out the system's own calls (checkpoints), so
+        those of the CLI are left out too.
+        """
+        rows={};partial=set()
+        with path.open(encoding='utf-8',errors='replace') as stream:
+            for line in stream:
+                if '"input_tokens"' not in line:continue
+                try:item=json.loads(line)
+                except ValueError:continue  # the last line, still being written
+                if not isinstance(item,dict) or item.get('source')=='SYSTEM':continue
+                given=item.get('input_tokens')
+                if isinstance(given,bool) or not isinstance(given,int):continue
+                try:instant=datetime.fromisoformat(str(item.get('created_at')).replace('Z','+00:00'))
+                except ValueError:continue
+                rest=(item.get('cache_read_tokens'),item.get('output_tokens'))
+                plain=count(given);read,output=(count(value) for value in rest);total=plain+read+output
+                if total<=0:continue
+                if instant.tzinfo is None:instant=instant.replace(tzinfo=UTC)
+                step=item.get('step_index')
+                # A step holds one response, so the step number tells responses apart. Without one, time and numbers do.
+                identifier=f'{thread}:{step}' if isinstance(step,int) and not isinstance(step,bool) else f'{thread}:{instant.isoformat()}:{plain}:{read}:{output}'
+                model,effort=split_label(model_label(item.get('model')))
+                # The transcript has no cache write of its own, as the ledger has none: tokens read from cache are the cached part.
+                rows[identifier]={'response_id':identifier,'timestamp':instant.isoformat(),'timestamp_ms':int(instant.timestamp()*1000),
+                                  'thread_id':thread,'turn_id':None,'model':model,'effort':effort,
+                                  'input_tokens':plain+read,'cached_input_tokens':read,'output_tokens':output,
+                                  'reasoning_output_tokens':0,'total_tokens':total,'compaction':False,'cache_known':True}
+                if any(isinstance(value,bool) or not isinstance(value,int) for value in rest):partial.add(identifier)
+        return {'rows':list(rows.values()),'partial':sorted(partial)}
 
     def _read(self,path):
         data=json.loads(path.read_text())

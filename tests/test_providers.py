@@ -186,11 +186,20 @@ def entry(identifier,at,model='Gemini 4 Hydrogen (High)',**fields):
     return {'id':identifier,'at':at,'model':model,'uncached':10,'cacheRead':100,'cacheWrite':20,'output':5,'partial':False,'timeBasis':'planner-created',**fields}
 
 
+def reply(step,at='2026-11-30T02:03:04Z',model='gemini-4-hydrogen-high',**fields):
+    """A model response as the CLI's transcript writes it. Its words must never reach the index."""
+    line={'source':'MODEL','type':'PLANNER_RESPONSE','created_at':at,'model':model,'status':'DONE','step_index':step,
+          'input_tokens':11,'cache_read_tokens':100,'output_tokens':7,'content':'SECRET ANSWER','thinking':'SECRET THOUGHT'}
+    line.update(fields)
+    return json.dumps(line)
+
+
 class AntigravityTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
         # No test reads the conversations of the person running it.
-        own=patch.object(antigravity,'DEFAULT_TITLES',self.root/'titles'/'none.db');own.start();self.addCleanup(own.stop)
+        for name,folder in (('DEFAULT_TITLES','titles'),('DEFAULT_CLI','no-cli')):
+            own=patch.object(antigravity,name,self.root/folder/'none');own.start();self.addCleanup(own.stop)
 
     def write(self,relative,data):
         path=self.root/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps(data));return path
@@ -200,6 +209,17 @@ class AntigravityTest(unittest.TestCase):
         self.assertEqual(antigravity.split_label('Orchestrator (Argon)'),('Orchestrator (Argon)','unknown'))
         self.assertEqual(antigravity.split_label('Gemini 4 Pro'),('Gemini 4 Pro','unknown'))
         self.assertEqual(antigravity.split_label(None),('unknown','unknown'))
+
+    def test_model_id_is_written_the_way_the_ledger_names_a_model(self):
+        # A transcript's model id beside the label the IDE's ledger gives the same response.
+        for identifier,label in [('gemini-4-hydrogen-high','Gemini 4 Hydrogen (High)'),('gemini-4-hydrogen-tiered-high','Gemini 4 Hydrogen (High)'),
+                                 ('gemini-4-neon-xhigh','Gemini 4 Neon (XHigh)'),('gemini-4-argon-medium','Gemini 4 Argon (Medium)'),
+                                 ('claude-opus-5-5-medium','Claude Opus 5.5 (Medium)')]:
+            with self.subTest(identifier=identifier):self.assertEqual(antigravity.model_label(identifier),label)
+        self.assertEqual(antigravity.split_label(antigravity.model_label('gemini-4-neon-high')),('Gemini 4 Neon','high'))
+        # Without a known effort at its end the id is the whole name, and the effort stays unknown.
+        self.assertEqual(antigravity.split_label(antigravity.model_label('gemini-4-pro')),('Gemini 4 Pro','unknown'))
+        self.assertIsNone(antigravity.model_label(None))
 
     def test_each_record_file_is_one_task_and_cache_read_is_the_cached_part(self):
         self.write('acct-1/aaaa1111.json',{'schema':1,'account':'acct-1','records':[
@@ -219,8 +239,8 @@ class AntigravityTest(unittest.TestCase):
         self.assertEqual({(row['kind'],row['title']) for row in self.provider.rows},{('任务','任务 aaaa1111')})
         self.assertEqual((self.provider.status['session_kind'],self.provider.status['unknown_effort'],self.provider.status['scan']['partial_records']),('任务',1,1))
 
-    def store(self,*rows):
-        path=self.root/'titles/conversation_summaries.db';path.parent.mkdir(exist_ok=True)
+    def store(self,*rows,path=None):
+        path=path or self.root/'titles/conversation_summaries.db';path.parent.mkdir(parents=True,exist_ok=True)
         with sqlite3.connect(path) as db:
             db.execute('CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id text, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "", parent_conversation_id text NOT NULL DEFAULT "", raw_summary text)')
             db.executemany('INSERT INTO conversation_summaries(conversation_id,title,preview,parent_conversation_id,raw_summary) VALUES(?,?,?,?,?)',rows)
@@ -269,9 +289,62 @@ class AntigravityTest(unittest.TestCase):
         self.provider.refresh()
         self.assertEqual(len(self.provider.rows),2);self.assertNotIn('unreadable_files',self.provider.status['scan'])
 
+    def cli_logs(self,cid):
+        """The transcript folder of one CLI conversation."""
+        path=self.root/f'cli/brain/{cid}/.system_generated/logs';path.mkdir(parents=True,exist_ok=True);return path
+
+    def test_cli_conversations_are_tasks_read_from_their_transcripts(self):
+        main,child='d1111111-aaaa','d2222222-aaaa'
+        # The transcript, a numbered copy of it, and the full copy that is not read.
+        logs=self.cli_logs(main)
+        (logs/'transcript.jsonl').write_text('\n'.join([
+            reply(3),reply(4,'2026-11-30T02:05:04Z','gemini-4-neon-high'),reply(5,cache_read_tokens=None),
+            # The system's own call, a message that only mentions the field, and a last line still being written.
+            json.dumps({'source':'SYSTEM','type':'CHECKPOINT','created_at':'2026-11-30T02:06:04Z','input_tokens':900,'output_tokens':90}),
+            json.dumps({'source':'USER','content':'the text "input_tokens" in a tool output'}),reply(6)[:-4]])+'\n')
+        (logs/'chunks/transcript').mkdir(parents=True);(logs/'chunks/transcript/00000000.jsonl').write_text(reply(3)+'\n')
+        (logs/'transcript_full.jsonl').write_text(reply(99)+'\n')
+        # A conversation whose transcript is only there as numbered pieces.
+        pieces=self.cli_logs(child)/'chunks/transcript';pieces.mkdir(parents=True)
+        pieces.joinpath('00000000.jsonl').write_text(reply(0,model=None)+'\n'+reply(1,input_tokens=0,cache_read_tokens=0,output_tokens=0)+'\n')
+        self.store((main,'  kite fix  ','a preview that is not read','',None),(child,'','x',main,None),path=self.root/'cli/conversation_summaries.db')
+        self.provider=antigravity.Provider(self.root/'ledger',cli=self.root/'cli');self.provider.refresh()
+        rows={row['response_id']:row for row in self.provider.rows}
+        first,second='cli-'+main,'cli-'+child
+        self.assertEqual(set(rows),{f'{first}:3',f'{first}:4',f'{first}:5',f'{second}:0'})
+        one=rows[f'{first}:3']
+        self.assertEqual((one['thread_id'],one['title'],one['kind'],one['timestamp'],one['timestamp_ms']),(first,'kite fix','任务','2026-11-30T02:03:04+00:00',1796004184000))
+        self.assertEqual((one['model'],one['effort'],one['input_tokens'],one['cached_input_tokens'],one['output_tokens'],one['total_tokens']),('Gemini 4 Hydrogen','high',111,100,7,118))
+        self.assertEqual((rows[f'{first}:4']['model'],rows[f'{first}:5']['total_tokens']),('Gemini 4 Neon',18))
+        # A sub-agent's conversation goes by its parent's name, as in the IDE.
+        self.assertEqual((rows[f'{second}:0']['title'],rows[f'{second}:0']['kind'],rows[f'{second}:0']['model']),('kite fix · 子代理','子代理','unknown'))
+        self.assertNotIn('SECRET',json.dumps(self.provider.rows,ensure_ascii=False))
+        scan=self.provider.status['scan']
+        self.assertEqual((scan['cli_tasks'],scan['cli_records'],scan['partial_records'],scan.get('untitled_tasks',0)),(2,4,1,0))
+        # A conversation counts as one file, however many pieces hold its transcript.
+        self.assertEqual((self.provider.status['file_count'],self.provider.status['record_count']),(2,4))
+        self.assertNotIn('unreadable_files',scan)
+
+    def test_cli_transcript_is_read_again_as_it_grows_and_an_unreadable_copy_keeps_its_rows(self):
+        logs=self.cli_logs('d1111111-aaaa');main=logs/'transcript.jsonl'
+        main.write_text(reply(0)+'\n'+reply(1)[:-4])
+        self.provider=antigravity.Provider(self.root/'ledger',cli=self.root/'cli');self.provider.refresh()
+        self.assertEqual(len(self.provider.rows),1)
+        # The line is complete now, and it holds one more response.
+        main.write_text(reply(0)+'\n'+reply(1)+'\n');self.provider.refresh()
+        self.assertEqual(len(self.provider.rows),2)
+        # A copy of the transcript appears; its responses are not counted twice.
+        (logs/'chunks/transcript').mkdir(parents=True);copy=logs/'chunks/transcript/00000000.jsonl';copy.write_text(reply(0)+'\n')
+        self.provider.refresh();before=list(self.provider.rows)
+        self.assertEqual((len(before),self.provider.status['file_count']),(2,1))
+        copy.unlink();copy.mkdir();self.provider.refresh()
+        self.assertEqual(self.provider.rows,before)
+        self.assertEqual(self.provider.status['scan']['unreadable_files'],1)
+
     def test_missing_ledger_is_an_empty_source(self):
         self.provider=antigravity.Provider(self.root/'never-created');self.provider.refresh()
         self.assertEqual((self.provider.rows,self.provider.status['record_count'],self.provider.status['file_count']),([],0,0))
+        self.assertNotIn('cli_records',self.provider.status['scan'])
         self.assertEqual(self.provider.query(RANGE)['models'],[])
 
 
@@ -281,7 +354,7 @@ class RegistryTest(unittest.TestCase):
         (self.root/'codex/sessions').mkdir(parents=True)
         (self.root/'codex/sessions/one.jsonl').write_text(json.dumps(context())+'\n'+json.dumps(usage())+'\n')
         (self.root/'claude').mkdir();(self.root/'pulse/acct').mkdir(parents=True)
-        self.registry=ProviderRegistry(self.root/'codex',self.root/'index.sqlite',self.root/'claude',self.root/'pulse')
+        self.registry=ProviderRegistry(self.root/'codex',self.root/'index.sqlite',self.root/'claude',self.root/'pulse',self.root/'pulse-cli')
         self.registry.refresh()
 
     def test_identity_follows_any_single_source(self):
@@ -296,6 +369,19 @@ class RegistryTest(unittest.TestCase):
         # An untouched source keeps its own identity, so its charts need no reload.
         self.assertEqual(self.registry.engine('codex').generation,codex)
         self.assertEqual(len(self.registry.engine('claude').rows),1)
+
+    def test_cli_usage_is_counted_under_antigravity(self):
+        # The CLI keeps no ledger: its usage comes from the transcripts alone, through the same query as the ledger's.
+        logs=self.root/'pulse-cli/brain/d1111111-aaaa/.system_generated/logs';logs.mkdir(parents=True)
+        logs.joinpath('transcript.jsonl').write_text(reply(0,'2026-11-20T04:00:00Z')+'\n')
+        self.registry.refresh()
+        engine=self.registry.engine('antigravity');result=engine.query(RANGE)
+        self.assertEqual((result['totals']['total_tokens'],result['response_count']),(118,1))
+        self.assertEqual([(model['name'],model['efforts']) for model in result['models']],[('Gemini 4 Hydrogen',{'high':118})])
+        option=result['options'][0]
+        # Without a name in the CLI's list of conversations the task goes by its number.
+        self.assertEqual((option['id'],option['title'],option['kind']),('cli-d1111111-aaaa','任务 111-aaaa','任务'))
+        self.assertEqual((engine.status['scan']['cli_tasks'],engine.status['scan']['untitled_tasks']),(1,1))
 
     def test_query_resolves_through_the_selected_source(self):
         for name in ('codex','claude','antigravity'):

@@ -51,18 +51,20 @@ def local_source(key,status):
                            '记录不含账户额度快照，不从 Token 用量换算额度。'],
                 'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读扫描 ~/.claude/projects 下的会话与子代理记录。标题来自会话的 custom-title / ai-title 标题记录，对话正文和凭据不进入本页面。'},
                                 {'kind':'method','title':'时间与分组','detail':BUCKETING}]}
-    return {'label':'本机 Antigravity Pulse 用量台账','files':[{'label':'~/.gemini/antigravity/sidecar_data/antigravity-pulse/panel/data/usage-v1/**/*.json'}],'executedAt':stamp,
+    return {'label':'本机 Antigravity Pulse 用量台账与 CLI 对话记录','files':[
+                {'label':'~/.gemini/antigravity/sidecar_data/antigravity-pulse/panel/data/usage-v1/**/*.json'},
+                {'label':'~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl'}],'executedAt':stamp,
             'metricDefinitions':[
-                {'label':'总 Token','definition':'每条台账记录的 uncached + cacheRead + cacheWrite + output，按记录 id 去重。'},
-                {'label':'推理强度占比','definition':'各强度总 Token 除以本模型总 Token，包含未知强度。模型与强度拆自台账的模型标签，如 "Gemini 4 Hydrogen (High)"；括号内不是已知强度名称时保留原标签并记为未知强度。'}],
-            'caveats':['仅覆盖本机 Pulse 台账留存的记录，历史缺失不补零。',
+                {'label':'总 Token','definition':'每条记录的未缓存输入 + 缓存读取 + 缓存写入 + 输出。台账记录按记录 id 去重，CLI 记录按对话和步骤号去重。'},
+                {'label':'推理强度占比','definition':'各强度总 Token 除以本模型总 Token，包含未知强度。模型与强度拆自记录的模型标签，如 "Gemini 4 Hydrogen (High)"；括号内不是已知强度名称时保留原标签并记为未知强度。CLI 的记录只有模型 ID，按台账的写法写成标签，如 gemini-4-hydrogen-high。'}],
+            'caveats':['仅覆盖本机 Pulse 台账留存的记录和 Anti Gravity CLI 对话记录里的模型回复，历史缺失不补零。CLI 不写台账，没有第二份本地记录可以核对其用量。',
                        '缓存命中只计缓存读取；缓存写入按未命中缓存的输入计。',
-                       '模型和推理强度来自台账的模型标签，不能独立证明服务端实际路由。',
-                       '时间取台账记录自带的时间戳（timeBasis=planner-created）；台账不记录响应完成的时刻，也不提供推理 Token 明细。',
-                       '每个记录文件是一个任务；任务名取自 Anti Gravity 的对话列表，列表里没有的以任务编号显示。',
-                       '台账标记为不完整（partial）的记录照常计入，缺失的分项按 0 计，这些记录的用量可能偏低。',
+                       '模型和推理强度来自记录自带的模型标签或模型 ID，不能独立证明服务端实际路由。',
+                       '时间取记录自带的时间戳（台账为 timeBasis=planner-created，CLI 为该回复的 created_at，精确到秒）；记录不含响应完成的时刻，也不提供推理 Token 明细。',
+                       '每个台账记录文件和每个 CLI 对话是一个任务；任务名取自各自的对话列表，列表里没有的以任务编号显示。台账不含系统自己的调用（如检查点），CLI 的同类记录同样不计。',
+                       '被标记为不完整（partial）的记录照常计入，缺失的分项按 0 计，这些记录的用量可能偏低。',
                        '台账不含账户额度快照，不从 Token 用量换算额度。'],
-            'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读扫描 Antigravity Pulse 的 usage-v1 台账，每个记录文件视为一个任务，不含同步状态文件；任务名取自 Anti Gravity 的对话列表，只读对话 ID、名字和父对话 ID。'},
+            'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读扫描 Antigravity Pulse 的 usage-v1 台账，每个记录文件视为一个任务，不含同步状态文件；任务名取自 Anti Gravity 的对话列表，只读对话 ID、名字和父对话 ID。另读 Anti Gravity CLI 每个对话的 transcript.jsonl 及其分段副本，只取模型回复的时间、三个 Token 数字和模型 ID，对话正文不读入。'},
                             {'kind':'method','title':'时间与分组','detail':BUCKETING}]}
 
 def export_snapshot(registry, write=False):

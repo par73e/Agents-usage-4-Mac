@@ -27,9 +27,9 @@ class ProviderRegistry:
     The page re-reads its rows when ``generation`` changes, so that value must
     reflect any source: a Codex-only identity left the others stale.
     """
-    def __init__(self, codex_root, database, claude_root=None, antigravity_root=None):
+    def __init__(self, codex_root, database, claude_root=None, antigravity_root=None, antigravity_cli=None):
         self.lock=threading.RLock()
-        self.engines={'codex':Engine(codex_root,database),'claude':claude.Provider(claude_root),'antigravity':antigravity.Provider(antigravity_root)}
+        self.engines={'codex':Engine(codex_root,database),'claude':claude.Provider(claude_root),'antigravity':antigravity.Provider(antigravity_root,cli=antigravity_cli)}
 
     def engine(self,name):
         if name not in self.engines:raise QueryError('不支持这个智能体数据源。')

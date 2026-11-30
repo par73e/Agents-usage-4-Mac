@@ -17,9 +17,9 @@ export const PROVIDERS = Object.freeze([
   }),
   Object.freeze({
     key: "antigravity", label: "Anti Gravity", noun: "任务", unit: "条记录", countLabel: "记录条数",
-    usageQuery: "antigravity_usage", sourceLabel: "本机用量台账", origin: "Antigravity Pulse 的本地用量台账",
-    fileWord: "个台账文件", recordWord: "条记录", detailWord: "逐条记录", searchPlaceholder: "搜索任务的 ID 或时间",
-    chartNote: "每条记录按台账时间戳归属；模型与强度拆自台账的模型标签。",
+    usageQuery: "antigravity_usage", sourceLabel: "本机用量台账与 CLI 记录", origin: "Antigravity Pulse 的本地用量台账和 Anti Gravity CLI 的对话记录",
+    fileWord: "个用量文件", recordWord: "条记录", detailWord: "逐条记录", searchPlaceholder: "搜索任务的 ID 或时间",
+    chartNote: "每条记录按记录时间戳归属；模型与强度拆自模型标签，CLI 记录的标签由模型 ID 转成同一写法。",
   }),
 ]);
 
@@ -101,6 +101,8 @@ export function coverageNotes({ provider, index = {}, result, caveats = [], form
     if (scan.untitled_tasks > 0) notes.push(`${number(scan.untitled_tasks)} 个任务在 Anti Gravity 的对话列表里没有名字，以任务编号显示。`);
     if (scan.titles_unavailable) notes.push("Anti Gravity 的对话列表暂时读不到，任务以编号显示。");
     if (scan.partial_records > 0) notes.push(`含 ${number(scan.partial_records)} 条被台账标记为不完整（partial）的记录。`);
+    // The CLI keeps no ledger; its records are read from the transcripts of its conversations.
+    if (scan.cli_records > 0) notes.push(`其中 ${number(scan.cli_records)} 条记录来自 Anti Gravity CLI 的 ${number(scan.cli_tasks)} 个任务。`);
   }
   if (scan.unreadable_files > 0) notes.push(`本轮有 ${number(scan.unreadable_files)} 个文件无法读取，保留之前成功索引的记录，稍后重试。`);
   if (codex) {

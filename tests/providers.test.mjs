@@ -114,13 +114,15 @@ test('coverage notes report what each source actually read', () => {
   for (const part of ['读取 21 个会话记录文件，索引 735 条唯一响应。', '逐响应明细起于 Dx', '2 个会话没有标题记录', '3 个文件无法读取', 'T u', '记录不含账户额度快照']) assert.ok(claudeNotes.includes(part), part);
   for (const absent of ['额度快照起于', '跳过异常', '旧日志', '聊天索引']) assert.ok(!claudeNotes.includes(absent), absent);
 
-  const ledgerNotes = coverageNotes({ provider:antigravity, format, index:{ file_count:39, record_count:2221, scan:{ partial_records:1 }, updated_at:'u' }, caveats:[] }).join('\n');
-  for (const part of ['39 个台账文件，索引 2221 条记录。', '逐条记录起于 none', '1 条被台账标记为不完整（partial）的记录。']) assert.ok(ledgerNotes.includes(part), part);
+  const ledgerNotes = coverageNotes({ provider:antigravity, format, index:{ file_count:39, record_count:2221, scan:{ partial_records:1, cli_records:87, cli_tasks:5 }, updated_at:'u' }, caveats:[] }).join('\n');
+  for (const part of ['39 个用量文件，索引 2221 条记录。', '逐条记录起于 none', '1 条被台账标记为不完整（partial）的记录。']) assert.ok(ledgerNotes.includes(part), part);
+  // The CLI keeps no ledger; the note says how much of the total was read from its conversations.
+  assert.ok(ledgerNotes.includes('其中 87 条记录来自 Anti Gravity CLI 的 5 个任务。'));
   // What a partial record means is the source's own caveat, not repeated here.
   assert.equal(ledgerNotes.includes('按 0 计'), false);
   assert.ok(!ledgerNotes.includes('无法读取'));
-  // Warnings travel with the notes and empty caveats change nothing.
-  assert.deepEqual(coverageNotes({ provider:antigravity, format, index:{}, result:{ warnings:['w'] }, caveats:[null, ''] }), ['读取 0 个台账文件，索引 0 条记录。', '逐条记录起于 none。', '最后刷新 T undefined', 'w']);
+  // Warnings travel with the notes and empty caveats change nothing. Without CLI records there is no line about them.
+  assert.deepEqual(coverageNotes({ provider:antigravity, format, index:{}, result:{ warnings:['w'] }, caveats:[null, ''] }), ['读取 0 个用量文件，索引 0 条记录。', '逐条记录起于 none。', '最后刷新 T undefined', 'w']);
 });
 
 test('time spans name the day once when both ends share it', () => {
