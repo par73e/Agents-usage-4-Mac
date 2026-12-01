@@ -17,7 +17,14 @@ from .registry import PROVIDER_LABELS, ProviderRegistry
 PROJECT=Path(__file__).resolve().parents[1]
 PLUGIN_CACHE=Path.home()/'.codex/plugins/cache/openai-curated-remote/data-analytics'
 NODE=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node'
-APP_ID='local-codex-usage-20261026'
+# The page's identity, and the name a browser may have saved it under.
+# The page shows a title saved in the browser over the one in the snapshot, so
+# a title it had under another id goes on showing after the snapshot is renamed.
+# A new id leaves that saved record behind; the old title is declared as the
+# framework's guide describes. Both are stated here, as the snapshot is written
+# anew on every refresh.
+SNAPSHOT_ID='dashboard-agent-usage-20261125'
+LEGACY_TITLE='Codex usage'
 
 def find_dashboard_builder(cache=PLUGIN_CACHE):
     """Plugin updates replace version directories; resolve a usable installed builder."""
@@ -82,9 +89,9 @@ def export_snapshot(registry, write=False):
             'caveats':['仅覆盖本机现存日志（含 Zstandard 压缩存档），历史缺失不补零。','逐响应明细与旧累计区间估算分开保存；旧区间不猜测模型、强度或响应次数。','模型和推理强度来自该轮次的日志配置，不能独立证明服务端实际路由。','每次响应整体按记录时间归属，不能拆分跨边界响应。'],
             'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读扫描 sessions 与 archived_sessions；以 response_id 去重。标题来自只读聊天索引，正文和凭据不进入本页面。'},
                             {'kind':'method','title':'时间与分组','detail':'将所选时区的起止分钟转为 UTC，按 [start,end) 筛选。按所选时区的自然小时、6小时、12小时或日历日分桶。'}]}
-    existing=PROJECT/'web/src/data.json'
-    stable_id=json.loads(existing.read_text()).get('id',APP_ID) if existing.exists() else APP_ID
+    stable_id=SNAPSHOT_ID
     data={'id':stable_id,'surface':'dashboard','title':'Agent Usage','status':'observed','buildStatus':'complete','generatedAt':status['updated_at'],'localUsage':True,'filters':[],
+          'legacyPresentationTitle':LEGACY_TITLE,
           'queries':{'usage':{'rows':codex['rows'],'source':source},
                      'legacy_usage':{'rows':codex['legacy_rows'],'source':{
                          'label':'旧日志累计用量区间','files':source['files'],'executedAt':status['updated_at'],
