@@ -9,10 +9,10 @@ from backend.quota import parse_quota
 from test_engine import context, usage
 
 
-def quota(ts='2026-10-26T06:03:22Z', used=64, minutes=10080, limit='codex', reset=1793513402, secondary=None):
+def quota(ts='2026-10-26T06:03:22Z', used=64, minutes=10080, limit='codex', reset=1793513402, secondary=None, plan=None):
     return {'type': 'event_msg', 'timestamp': ts, 'payload': {'type': 'token_count', 'rate_limits': {
         'limit_id': limit, 'primary': {'used_percent': used, 'window_minutes': minutes, 'resets_at': reset},
-        'secondary': secondary, 'credits': {'balance': 'private-do-not-export'}}}}
+        'secondary': secondary, 'credits': {'balance': 'private-do-not-export'}, 'plan_type': plan}}}
 
 
 class QuotaTest(unittest.TestCase):
@@ -88,6 +88,43 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(parse_quota(quota(ts='invalid')), [])
         self.assertEqual(parse_quota(quota(ts='2026-10-26T06:00:00')), [])
         self.assertIsNone(parse_quota(quota(reset=None))[0]['resets_at'])
+
+    def test_plan_is_what_the_log_states_and_does_not_change_identity(self):
+        # The plan names a subscription, never an account. Only a short lower-case name is kept.
+        stated = parse_quota(quota(plan='plus'))[0]
+        self.assertEqual(stated['plan_type'], 'plus')
+        self.assertEqual(stated['snapshot_id'], parse_quota(quota())[0]['snapshot_id'])
+        for plan in ('Plus', 'plus plan', 'p' * 25, '', 3, True, ['plus']):
+            self.assertIsNone(parse_quota(quota(plan=plan))[0]['plan_type'])
+
+    def test_window_is_named_by_the_latest_record_that_states_a_plan(self):
+        # Older versions of the log state no plan. A window none of whose records state one stays unnamed.
+        self.write([quota('2026-10-26T06:00:00Z'), quota('2026-10-26T06:10:00Z', plan='plus'), quota('2026-10-26T06:20:00Z'),
+                    quota('2026-10-26T06:30:00Z', minutes=43200)])
+        self.engine.refresh()
+        windows = {window['key']: window['plan_type'] for window in self.query(end='2026-10-26T15:00')['windows']}
+        self.assertEqual(windows, {'codex:primary:10080': 'plus', 'codex:primary:43200': None})
+
+    def test_same_observation_from_two_files_counts_once_and_keeps_its_plan(self):
+        self.write([quota()]); self.write([quota(plan='free')], 'archived_sessions/copy.jsonl')
+        self.engine.refresh()
+        self.assertEqual(len(self.engine.quota_rows), 1); self.assertEqual(self.engine.quota_rows[0]['plan_type'], 'free')
+        self.assertEqual(self.engine.quota_rows[0]['snapshot_id'], parse_quota(quota())[0]['snapshot_id'])
+        self.assertNotIn('private-do-not-export', json.dumps(self.engine.quota_rows))
+
+    def test_index_written_before_plans_were_read_is_read_again(self):
+        path = self.write([quota(plan='plus')]); self.engine.refresh()
+        with self.engine.connect() as c:
+            for file, state in c.execute('SELECT path,state FROM files').fetchall():
+                c.execute('UPDATE files SET state=? WHERE path=?', (json.dumps({**json.loads(state), 'parser_version': 7}), file))
+            for file, snapshot, data in c.execute('SELECT file,snapshot,data FROM quota_occurrences').fetchall():
+                row = json.loads(data); row.pop('plan_type')
+                c.execute('UPDATE quota_occurrences SET data=? WHERE file=? AND snapshot=?', (json.dumps(row), file, snapshot))
+        self.engine.refresh()
+        self.assertEqual([row['plan_type'] for row in self.engine.quota_rows], ['plus'])
+        self.assertEqual(self.engine.status['scan']['reparsed_files'], 1)
+        # Read once more, the file is left alone.
+        self.engine.refresh(); self.assertEqual(self.engine.status['scan']['unchanged_files'], 1)
 
     def test_quota_event_does_not_break_compaction_attribution(self):
         self.write([context(), usage(), quota(), {'type': 'compacted', 'payload': {}}]); self.engine.refresh()

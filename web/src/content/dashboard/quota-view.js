@@ -15,6 +15,41 @@ export function windowLabel(minutes) {
   if (minutes % 60 === 0) return `${minutes / 60} 小时窗口`;
   return `${minutes} 分钟窗口`;
 }
+// The plans the logs name, as the summary writes them. A plan is not an account: the
+// logs carry no account identity, so accounts on one plan share a line. A window whose
+// records never state a plan is left unnamed; its length is not read as a plan.
+const PLAN_NAMES = { free: "Free", plus: "Plus", pro: "Pro", go: "Go", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu" };
+export const planLabel = plan => PLAN_NAMES[plan] || plan || "未注明套餐";
+export const quotaLatest = window => window.points.at(-1) || window.context_before;
+// The summary's lines: one group per plan, the plan seen most recently first. A plan
+// shows the windows with a record in the selected range, the one seen most recently
+// first. A plan without any shows the one window it was last seen in, so a plan not
+// used in the range keeps its last balance, beside the age of that observation.
+export function quotaAccounts(windows) {
+  const groups = new Map();
+  for (const window of windows) {
+    if (!quotaLatest(window)) continue;
+    const plan = window.plan_type || "";
+    const group = groups.get(plan) || { plan, inRange: [], latest: null };
+    if (window.points.length) group.inRange.push(window);
+    if (!group.latest || quotaLatest(window).timestamp_ms > quotaLatest(group.latest).timestamp_ms) group.latest = window;
+    groups.set(plan, group);
+  }
+  const seen = window => quotaLatest(window).timestamp_ms;
+  return [...groups.values()].map(group => ({ plan: group.plan,
+    windows: (group.inRange.length ? group.inRange : [group.latest]).slice()
+      // A window seen more recently comes first; of two seen together, the shorter one.
+      .sort((a, b) => seen(b) - seen(a) || a.window_minutes - b.window_minutes || (a.slot === "secondary") - (b.slot === "secondary")) }))
+    .sort((a, b) => seen(b.windows[0]) - seen(a.windows[0]) || (a.plan === "") - (b.plan === ""));
+}
+// The charts under the summary follow its order, so each is below the line it
+// belongs to. A window the summary leaves out, because its plan has a record in
+// the range in another window, closes the list.
+export function quotaChartOrder(windows) {
+  const summary = quotaAccounts(windows).flatMap(group => group.windows);
+  const shown = new Set(summary.map(window => window.key));
+  return [...summary, ...windows.filter(window => !shown.has(window.key))];
+}
 export function quotaView(window, bins, zoom) {
   const visibleBins = bins.slice(zoom[0], zoom[1] + 1);
   if (!visibleBins.length) return { bins: [], points: [], context: null, events: [], start: 0, end: 1 };

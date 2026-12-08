@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel} from '../web/src/content/dashboard/quota-view.js';
+import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder} from '../web/src/content/dashboard/quota-view.js';
 const bins = [{start_ms:100,end_ms:200},{start_ms:200,end_ms:500},{start_ms:500,end_ms:600}];
 const point=(time,remaining=50)=>({timestamp_ms:time,remaining_percent:remaining,snapshot_id:String(time)});
 test('exact snapshots share equal-width token bin edges, including partial bins',()=>{
@@ -54,4 +54,63 @@ test('changed, removed and reordered records do not retain stale evidence',()=>{
   assert.equal(reordered[0],before[1]);assert.equal(reordered[1],before[0]);
   const old=[{id:'one',value:1,removed:2}];
   assert.equal(retainQuotaRows(old,[{id:'one',value:1}],'id')[0].removed,undefined);
+});
+
+// A window as the query returns it: ``points`` lie in the selected range and
+// ``context_before`` is the last record before it.
+const window=(key,plan_type,window_minutes,points,context_before=null,slot='primary')=>({key,plan_type,window_minutes,slot,points,context_before,events:[]});
+test('the summary groups windows by the plan the log states, the plan seen most recently first',()=>{
+  const groups=quotaAccounts([
+    window('codex:primary:10080','plus',10080,[],point(1000)),
+    window('codex:primary:300','plus',300,[point(5000),point(6000)]),
+    window('codex:secondary:10080','plus',10080,[point(5000),point(6000)],null,'secondary'),
+    window('codex:primary:43200','free',43200,[point(5500)]),
+  ]);
+  assert.deepEqual(groups.map(group=>group.plan),['plus','free']);
+  assert.deepEqual(groups[0].windows.map(w=>w.key),['codex:primary:300','codex:secondary:10080']);
+  assert.deepEqual(groups[1].windows.map(w=>w.key),['codex:primary:43200']);
+});
+test('the latest observation is the last record in the range, or the one before it',()=>{
+  assert.equal(quotaLatest(window('a',null,300,[point(100),point(200)])).timestamp_ms,200);
+  assert.equal(quotaLatest(window('a',null,300,[],point(50))).timestamp_ms,50);
+  assert.equal(quotaLatest(window('a',null,300,[])),null);
+});
+test('a plan without a record in the range keeps the balance of the window it was last seen in',()=>{
+  const groups=quotaAccounts([
+    window('codex:primary:10080','plus',10080,[],point(1000)),
+    window('codex:primary:43200','free',43200,[],point(900)),
+    window('codex:other:60','plus',60,[],point(300)),
+  ]);
+  assert.deepEqual(groups.map(group=>[group.plan,group.windows[0].key,quotaLatest(group.windows[0]).timestamp_ms]),
+    [['plus','codex:primary:10080',1000],['free','codex:primary:43200',900]]);
+});
+test('of one plan the window seen more recently comes first, then the shorter one',()=>{
+  const groups=quotaAccounts([
+    window('codex:primary:10080','plus',10080,[point(1000)]),
+    window('codex:secondary:10080','plus',10080,[point(6000)],null,'secondary'),
+    window('codex:primary:300','plus',300,[point(6000)]),
+  ]);
+  assert.deepEqual(groups[0].windows.map(w=>w.key),['codex:primary:300','codex:secondary:10080','codex:primary:10080']);
+});
+test('a window whose records never state a plan is not named from its length',()=>{
+  assert.equal(planLabel('plus'),'Plus');assert.equal(planLabel('free'),'Free');assert.equal(planLabel('ultra'),'ultra');
+  assert.equal(planLabel(null),'未注明套餐');assert.equal(planLabel(undefined),'未注明套餐');
+  const groups=quotaAccounts([window('codex:primary:10080',null,10080,[point(5000)]),window('codex:primary:300','free',300,[point(5000)])]);
+  assert.deepEqual(groups.map(group=>group.plan),['free','']);
+});
+test('windows without any record are left out',()=>{
+  assert.deepEqual(quotaAccounts([window('codex:primary:300','plus',300,[])]),[]);
+  assert.deepEqual(quotaAccounts([]),[]);
+});
+test('the charts follow the summary, a window the summary leaves out closing the list',()=>{
+  const order=quotaChartOrder([
+    window('codex:primary:10080','plus',10080,[],point(1000)),
+    window('codex:primary:300','plus',300,[point(6000)]),
+    window('codex:primary:43200','free',43200,[point(5500)]),
+    window('codex:secondary:10080','plus',10080,[point(6000)],null,'secondary'),
+  ]);
+  assert.deepEqual(order.map(w=>w.key),['codex:primary:300','codex:secondary:10080','codex:primary:43200','codex:primary:10080']);
+  // A plan seen only before the range keeps its place, after the plans seen in it.
+  const quiet=quotaChartOrder([window('codex:primary:10080','plus',10080,[],point(1000)),window('codex:primary:300','plus',300,[point(6000)]),window('codex:primary:43200','free',43200,[],point(900))]);
+  assert.deepEqual(quiet.map(w=>w.key),['codex:primary:300','codex:primary:43200','codex:primary:10080']);
 });

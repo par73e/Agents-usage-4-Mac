@@ -51,3 +51,31 @@
 /* A source without quota records gets one line, not a card. */
 .usage-unavailable-line { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; margin:0 2px 22px; padding:11px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); font-size:12px; color:var(--secondary); }
 .usage-unavailable-line strong { color:var(--text); font-size:13px; font-weight:600; }
+
+/* ---------- The summary: one line per plan and window, the charts folded below it ---------- */
+.usage-quota-accounts { min-width:0; }
+/* A wide table scrolls inside the card instead of widening the page. */
+.usage-quota-account-scroll { overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
+.usage-quota-account-table { width:100%; min-width:640px; table-layout:fixed; border-collapse:collapse; font-size:12px; }
+.usage-quota-account-table th,.usage-quota-account-table td { padding:9px 16px 9px 0; border-bottom:1px solid var(--border); white-space:nowrap; text-align:left; overflow:hidden; text-overflow:ellipsis; }
+.usage-quota-account-table thead th { font-weight:500; color:var(--secondary); }
+.usage-quota-account-table thead th:nth-child(1) { width:104px; }
+.usage-quota-account-table thead th:nth-child(2) { width:270px; }
+.usage-quota-account-table thead th:nth-child(3) { width:120px; }
+/* The plan is written once, beside the first of its windows. */
+.usage-quota-account-table tbody th { font-weight:600; color:var(--text); vertical-align:top; }
+.usage-quota-account-table tbody tr:last-child th,.usage-quota-account-table tbody tr:last-child td { border-bottom:0; }
+/* How much of the window is left, in the colour of the quota points. With nothing left the track stays empty. */
+.usage-quota-meter { display:inline-block; width:150px; height:6px; margin-right:12px; border-radius:3px; background:var(--chart-neutral-fill); vertical-align:1px; overflow:hidden; }
+.usage-quota-meter i { display:block; height:100%; border-radius:3px; background:var(--quota-line); }
+.usage-quota-account-table td strong { font-weight:600; }
+.usage-quota-account-table .usage-stale-chip { margin-left:8px; vertical-align:1px; }
+.usage-quota-account-note { margin:12px 0 0; font-size:11px; line-height:1.7; color:var(--secondary); }
+/* The charts under the summary open from one line, like the totals table. */
+.usage-quota-details>summary { display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:2px 2px; font-size:12px; color:var(--secondary); }
+.usage-quota-details>summary::-webkit-details-marker { display:none; }
+.usage-quota-details>summary::after { content:""; flex:none; width:7px; height:7px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:translateY(-2.5px) rotate(45deg); transition:transform .16s ease; }
+.usage-quota-details[open]>summary::after { transform:translateY(2.5px) rotate(-135deg); }
+.usage-quota-details>summary:hover { color:var(--text); }
+.usage-quota-details>summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.usage-quota-detail-list { display:grid; gap:22px; margin-top:16px; }

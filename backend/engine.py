@@ -42,13 +42,14 @@ def query_usage(engine, body):
         scoped=[r for r in engine.rows if start.timestamp()*1000<=r['timestamp_ms']<end.timestamp()*1000 and (body.get('include_compaction',True) or not r['compaction'])]
         start_ms=int(start.timestamp()*1000);end_ms=int(end.timestamp()*1000)
         legacy=[r for r in engine.legacy_rows if overlaps(r,start_ms,end_ms)]
-        options={}
+        options={};activity={}
         for r in scoped:
             if r['total_tokens']<=0:continue
             item=options.setdefault(r['thread_id'],{'id':r['thread_id'],'title':r['title'],'kind':r['kind'],'tokens':0,'responses':0,'first':r['timestamp'],'latest':r['timestamp']})
             item['tokens']+=r['total_tokens'];item['responses']+=1
             # First and last response let the picker tell untitled sessions apart.
             item['first']=min(item['first'],r['timestamp']);item['latest']=max(item['latest'],r['timestamp'])
+            activity[r['thread_id']]=max(activity.get(r['thread_id'],r['timestamp_ms']),r['timestamp_ms'])
             if r.get('project'):item['project']=r['project']
         for r in legacy:
             amount=allocated(r,start_ms,end_ms)
@@ -98,7 +99,9 @@ def query_usage(engine, body):
         for model in models.values():
             model['efforts']=dict(model['efforts'])
             for b in model['buckets']:b['efforts']=dict(b['efforts'])
-        return {'generation':engine.generation,'provider':engine.key,'start':start.isoformat(),'end':end.isoformat(),'timezone':zone.key,'bins':bins,'models':sorted(models.values(),key=lambda m:-m['tokens']),'totals':dict(totals),'response_count':len(scoped),'selected_ids':sorted(selected),'removed_ids':sorted(supplied-set(options)) if mode=='explicit' else [],'options':sorted(options.values(),key=lambda x:-x['tokens']),'warnings':warnings,'status':engine.status.copy(),
+        # The session used most recently heads the picker's list. One known only from
+        # cumulative counts has no response time and follows those that have.
+        return {'generation':engine.generation,'provider':engine.key,'start':start.isoformat(),'end':end.isoformat(),'timezone':zone.key,'bins':bins,'models':sorted(models.values(),key=lambda m:-m['tokens']),'totals':dict(totals),'response_count':len(scoped),'selected_ids':sorted(selected),'removed_ids':sorted(supplied-set(options)) if mode=='explicit' else [],'options':sorted(options.values(),key=lambda x:(-activity.get(x['id'],-1),-x['tokens'],x['id'])),'warnings':warnings,'status':engine.status.copy(),
                 'total_buckets':total_buckets,'legacy_intervals':[dict(r,selected_tokens=allocated(r,start_ms,end_ms)) for r in legacy],
                 'quota':query_quota(engine.quota_rows,start_ms,end_ms)}
 
@@ -133,7 +136,7 @@ class Engine:
             reset=not previous
             if previous:
                 old_inode,old_size,old_mtime,old_prefix,checkpoint,offset,state_json=previous
-                parser_current=json.loads(state_json).get('parser_version')==7
+                parser_current=json.loads(state_json).get('parser_version')==8
                 if parser_current and identity==old_inode and st.st_size==old_size and st.st_mtime_ns==old_mtime:
                     stats['unchanged_files']+=1; return
                 reset=compressed or not parser_current or identity!=old_inode or st.st_size<old_size or st.st_size==old_size
@@ -145,7 +148,7 @@ class Engine:
                 c.execute('DELETE FROM occurrences WHERE file=?',(key,)); offset=0
                 c.execute('DELETE FROM quota_occurrences WHERE file=?',(key,))
                 c.execute('DELETE FROM legacy_snapshots WHERE file=?',(key,))
-                state={'thread_id':None,'created_ms':None,'inherited_counter':False,'legacy_initial_inherited':None,'parser_version':7,'contexts':{},'waiting':{},'current':None,'defaults':{},'pending':None,'line':0,'invalid':0,'response_records':0,'legacy_counts':0,'legacy_first':None,'legacy_latest':None}
+                state={'thread_id':None,'created_ms':None,'inherited_counter':False,'legacy_initial_inherited':None,'parser_version':8,'contexts':{},'waiting':{},'current':None,'defaults':{},'pending':None,'line':0,'invalid':0,'response_records':0,'legacy_counts':0,'legacy_first':None,'legacy_latest':None}
                 stats['reparsed_files']+=1
             else:
                 state=json.loads(previous[6]); stats['appended_files']+=1

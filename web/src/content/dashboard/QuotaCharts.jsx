@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, ChartMark, ChartTooltip, DataComponent, InfoTooltip, Switch } from "../../data-app-public.jsx";
 import { timeTicks } from "./time-ticks.js";
-import { QUOTA_LEFT, QUOTA_RIGHT, quotaEventBand, quotaMarks, quotaPosition, quotaView, retainQuotaRows, windowLabel } from "./quota-view.js";
+import { QUOTA_LEFT, QUOTA_RIGHT, planLabel, quotaAccounts, quotaChartOrder, quotaEventBand, quotaMarks, quotaLatest, quotaPosition, quotaView, retainQuotaRows, windowLabel } from "./quota-view.js";
 import { daysAgo } from "./format.js";
 import { zoneMinute } from "./range-compare.js";
 import "./quota.css";
@@ -89,7 +89,7 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
   </DataComponent>;
   return <DataComponent id={id} queryId="quota" kind="custom" title="账户剩余额度" description={description}
     variant="card" className="usage-quota-card" displayRows={view.points} sourceRows={evidence} scopeFilters={scopeFilters} headerControls={heading}>
-    <div className="usage-quota-meta" data-reviewed-rows><span>{windowLabel(window.window_minutes)}</span><span>按账户统计 · 不随会话筛选</span>
+    <div className="usage-quota-meta" data-reviewed-rows><span>{planLabel(window.plan_type)} · {windowLabel(window.window_minutes)}</span><span>按账户统计 · 不随会话筛选</span>
       <InfoTooltip label="这些数字的来源"><p>日志里把这一项记作 {window.limit_id} / {window.slot}。额度按账户统计，日志不含可靠的账户身份，切换账户也可能造成变化。</p></InfoTooltip></div>
     <div className="usage-quota-meta" data-reviewed-rows><span>当前展示：{dateLabel(view.start, result.timezone)} ～ {dateLabel(view.end, result.timezone)} · {result.timezone}</span></div>
     <div className="usage-quota-toolbar">
@@ -135,17 +135,54 @@ export function QuotaUnavailable({ provider }) {
     {provider.label} 的本地记录不含账户额度，不做展示，也不从 Token 用量换算百分比。</p>;
 }
 
+// What is left, for every plan the logs name: one line per plan and window with the
+// latest observation and the reset it expected then. The charts that show how it got
+// there follow below, folded away until opened.
+function QuotaAccounts({ result, windows, sourceRows }) {
+  const groups = useMemo(() => quotaAccounts(windows), [windows]);
+  const zone = result.timezone;
+  const rows = groups.flatMap(group => group.windows.map((window, index) => ({ group, window, index, point: quotaLatest(window) })));
+  const ids = new Set(rows.map(row => row.point.snapshot_id));
+  const evidence = sourceRows.filter(row => ids.has(row.snapshot_id));
+  // A latest record a day old or more, in a range that reaches into the present, is
+  // said out loud: its percentage is not the balance of today.
+  const reachesNow = Date.parse(result.end) > Date.now() - DAY;
+  const scopeFilters = [{ label: "时间范围", value: `${dateLabel(result.start, zone)} 至 ${dateLabel(result.end, zone)}` }, { label: "时区", value: zone }, { label: "范围", value: "按套餐统计 · 不按会话筛选" }];
+  const description = "每个数字是日志报告的一次账户额度观测：所选范围内最近一次观测的剩余比例、观测时间，以及当时预计的重置时间。日志只写明套餐、不写明账号，同一套餐的多个账号合在一行；没有记录的时长不推算，也不从 Token 用量换算百分比。";
+  return <DataComponent id="quota-accounts" queryId="quota" kind="custom" title="账户额度" description={description}
+    variant="card" className="usage-quota-card usage-quota-accounts" displayRows={rows.map(row => row.point)} sourceRows={evidence} scopeFilters={scopeFilters}>
+    <div className="usage-quota-account-scroll"><table className="usage-quota-account-table" data-reviewed-rows aria-label="各套餐的剩余额度">
+      <thead><tr><th scope="col">套餐</th><th scope="col">剩余</th><th scope="col">窗口</th><th scope="col">观测时间</th><th scope="col">预计重置</th></tr></thead>
+      <tbody>{rows.map(({ group, window, index, point }) => {
+        const stale = reachesNow ? daysAgo(point.timestamp_ms) : 0;
+        return <tr key={window.key}>
+          {index === 0 && <th scope="rowgroup" rowSpan={group.windows.length}>{planLabel(group.plan)}</th>}
+          <td><span className="usage-quota-meter" aria-hidden="true"><i style={{ width: `${point.remaining_percent}%` }} /></span><strong>{point.remaining_percent}%</strong></td>
+          <td>{windowLabel(window.window_minutes).replace("窗口", "")}</td>
+          <td>{dateLabel(point.timestamp, zone)}{stale >= 1 && <span className="usage-stale-chip">已 {stale} 天没有新记录</span>}</td>
+          <td>{point.resets_at ? dateLabel(point.resets_at, zone) : "未记录"}</td>
+        </tr>; })}</tbody>
+    </table></div>
+    <p className="usage-quota-account-note" data-reviewed-rows>按日志写明的套餐分组。日志不带账号身份，同一套餐的多个账号合在一行。</p>
+  </DataComponent>;
+}
+
 export function QuotaCharts({ result, zoom, sourceRows, fullRange, onShowRecorded, onResetZoom }) {
-  const quota = result.quota;
-  const windows = (quota?.windows || []).filter(window => window.window_minutes !== 30 * 1440);
+  const windows = result.quota?.windows || [];
   const [showGapBackground, setShowGapBackground] = useState(() => {
     try { return localStorage.getItem("codex-usage:quota-gap-background") === "true"; } catch { return false; }
   });
   useEffect(() => { try { localStorage.setItem("codex-usage:quota-gap-background", String(showGapBackground)); } catch {} }, [showGapBackground]);
-  if (quota?.windows?.length && !windows.length) return null;
+  // The charts are folded under the summary and are put on the page only while opened.
+  const [open, setOpen] = useState(false);
+  // The charts follow the summary's order.
+  const charts = useMemo(() => quotaChartOrder(windows), [windows]);
+  if (!windows.length) return <section className="usage-rank-card" aria-label="账户剩余额度"><div className="usage-rank-head"><h2>账户剩余额度</h2></div><p className="usage-rank-empty">这个时间范围内没有可用的额度快照。日志中出现额度记录后会自动显示；不会从 Token 用量换算百分比。</p></section>;
   return <section className="usage-quota-section" aria-label="账户额度变化">
-    {windows.length ? windows.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={quota.gap_threshold_ms}
-      showGapBackground={showGapBackground} onGapBackgroundChange={setShowGapBackground} fullRange={fullRange} onShowRecorded={onShowRecorded} onResetZoom={onResetZoom} />)
-      : <section className="usage-rank-card" aria-label="账户剩余额度"><div className="usage-rank-head"><h2>账户剩余额度</h2></div><p className="usage-rank-empty">这个时间范围内没有可用的额度快照。日志中出现额度记录后会自动显示；不会从 Token 用量换算百分比。</p></section>}
+    <QuotaAccounts result={result} windows={windows} sourceRows={sourceRows} />
+    <details className="usage-quota-details" onToggle={event => setOpen(event.currentTarget.open)}><summary>查看额度变化明细 · {windows.length} 个窗口</summary>
+      {open && <div className="usage-quota-detail-list">{charts.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={result.quota.gap_threshold_ms}
+        showGapBackground={showGapBackground} onGapBackgroundChange={setShowGapBackground} fullRange={fullRange} onShowRecorded={onShowRecorded} onResetZoom={onResetZoom} />)}</div>}
+    </details>
   </section>;
 }

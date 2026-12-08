@@ -3,8 +3,12 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import re
 
 GAP_MS = 15 * 60 * 1000
+# The subscription plan a record states, as a short lower-case name such as
+# ``plus``. It names a plan, never an account. Nothing else is kept from it.
+PLAN_TYPE = re.compile(r'^[a-z][a-z0-9_]{0,23}$')
 
 
 def parse_quota(event):
@@ -25,6 +29,8 @@ def parse_quota(event):
     limit_id = limits.get('limit_id') or 'legacy'
     if not isinstance(limit_id, str):
         return []
+    plan = limits.get('plan_type')
+    plan = plan if isinstance(plan, str) and PLAN_TYPE.match(plan) else None
     for slot in ('primary', 'secondary'):
         window = limits.get(slot)
         if not isinstance(window, dict):
@@ -45,12 +51,19 @@ def parse_quota(event):
                'window_key': f'{limit_id}:{slot}:{minutes}', 'used_percent': used,
                'remaining_percent': 100 - used, 'resets_at': reset_at}
         row['snapshot_id'] = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()[:24]
+        # Stated after the identity: one observation counts once whether or not it names a plan.
+        row['plan_type'] = plan
         result.append(row)
     return result
 
 
 def deduplicate_quota(rows):
-    unique = {row['snapshot_id']: row for row in rows}
+    unique = {}
+    for row in rows:
+        seen = unique.get(row['snapshot_id'])
+        # One observation read from two files counts once; the copy that names its plan is kept.
+        if seen is None or seen.get('plan_type') is None:
+            unique[row['snapshot_id']] = row
     groups = {}
     for row in unique.values():
         groups.setdefault((row['window_key'], row['timestamp_ms']), []).append(row)
@@ -83,8 +96,11 @@ def query_quota(rows, start_ms, end_ms):
                                'scheduled_reset_changed': previous['resets_at'] != point['resets_at']})
             previous = point
         example = points[-1] if points else before
+        # The plan is whatever the log states. The latest record that states it
+        # names the window; a window whose records never did stays unnamed.
+        plan = next((r['plan_type'] for r in reversed(history) if r.get('plan_type')), None)
         windows.append({'key': key, 'limit_id': example['limit_id'], 'slot': example['slot'],
-                        'window_minutes': example['window_minutes'], 'points': points,
-                        'context_before': before, 'events': events})
+                        'window_minutes': example['window_minutes'], 'plan_type': plan,
+                        'points': points, 'context_before': before, 'events': events})
     return {'windows': sorted(windows, key=lambda w: w['key']), 'gap_threshold_ms': GAP_MS,
             'scope': 'account', 'sampling': 'log_snapshots'}

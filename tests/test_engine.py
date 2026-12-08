@@ -31,6 +31,17 @@ class EngineTest(unittest.TestCase):
         self.assertEqual({x['id'] for x in self.query()['options']},{'a','b'})
         r=self.query(sessions={'mode':'explicit','ids':['a','old']});self.assertEqual(r['selected_ids'],['a']);self.assertEqual(r['removed_ids'],['old']);self.assertEqual(len(r['options']),2)
         self.assertEqual(self.query(sessions={'mode':'explicit','ids':[]})['models'],[])
+    def test_sessions_are_listed_by_latest_response_then_tokens(self):
+        # The picker lists the session used most recently first. Tokens break a tie. A session
+        # known only from cumulative counts has no response time and follows those that have.
+        legacy=[{'type':'session_meta','timestamp':'2026-07-10T00:00:00Z','payload':{'id':'legacy','timestamp':'2026-07-10T00:00:00Z'}},
+                {'type':'event_msg','timestamp':'2026-07-10T01:00:00Z','payload':{'type':'token_count','info':{'total_token_usage':{'input_tokens':90,'output_tokens':10,'total_tokens':100}}}}]
+        self.write([context(),usage('a1',thread='a'),usage('b1','2026-10-24T17:30:00Z',thread='b',tokens=50,cache=40),usage('a2','2026-10-25T17:30:00Z',thread='a',tokens=10,cache=0),
+                    usage('c1','2026-10-25T17:30:00Z',thread='c',tokens=99)]);self.write(legacy,'old.jsonl');self.engine.refresh()
+        options=self.query(start='2026-07-01T00:00')['options']
+        self.assertEqual([option['id'] for option in options],['a','c','b','legacy'])
+        self.assertEqual({option['id']:option['tokens'] for option in options},{'a':130,'c':109,'b':60,'legacy':100})
+        self.assertEqual(set(options[0]),{'id','title','kind','tokens','responses','first','latest'})
     def test_models_and_effort_switching(self):
         self.write([context(),usage(),{'type':'response_item','payload':{'type':'configuration_update','reasoning':{'effort':'low'}}},usage('r2'),context('t2','other','medium'),usage('r3',turn='t2')]);self.engine.refresh();r=self.query();models={m['name']:m for m in r['models']}
         self.assertEqual(models['gpt-test']['efforts'],{'high':110,'low':110});self.assertEqual(models['other']['tokens'],110)
