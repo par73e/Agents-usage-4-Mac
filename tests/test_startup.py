@@ -1,9 +1,12 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
-from backend.app import LEGACY_TITLE, SNAPSHOT_ID, export_snapshot, find_dashboard_builder, build_dashboard
+from backend.app import LEGACY_TITLE, SNAPSHOT_ID, export_snapshot, find_dashboard_builder, build_dashboard, remove_finder_settings
 from backend.engine import Engine
 from test_engine import context, usage
 
@@ -57,3 +60,27 @@ class StartupTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'missing builder'):build_dashboard(None)
             export.assert_not_called()
         with self.assertRaisesRegex(RuntimeError,'--skip-build'):find_dashboard_builder(self.cache/'missing')
+    def test_finder_settings_are_removed_only_where_the_builder_looks(self):
+        # Finder wrote its settings beside the page's files. The builder holds src, outside
+        # the page's own content, and docs/components against its list; elsewhere they are left alone.
+        web=self.cache/'web'
+        kept=['src/content/.DS_Store','src/content/dashboard/.DS_Store','.DS_Store','docs/.DS_Store']
+        for rel in ['src/.DS_Store','src/components/icons/.DS_Store','docs/components/.DS_Store',*kept]:
+            path=web/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'\x00\x00\x00\x01Bud1')
+        # A folder of that name is not the settings file.
+        (web/'src/charting/.DS_Store').mkdir(parents=True)
+        self.assertEqual([path.relative_to(web).as_posix() for path in remove_finder_settings(web)],
+                         ['src/.DS_Store','src/components/icons/.DS_Store','docs/components/.DS_Store'])
+        self.assertEqual(sorted(path.relative_to(web).as_posix() for path in web.rglob('.DS_Store')),sorted([*kept,'src/charting/.DS_Store']))
+        # Nothing left to remove, and a page folder without the documentation is fine.
+        self.assertEqual(remove_finder_settings(web),[])
+        (self.cache/'bare/web/src').mkdir(parents=True);self.assertEqual(remove_finder_settings(self.cache/'bare/web'),[])
+    def test_the_builder_runs_after_the_finder_settings_are_removed(self):
+        root=self.cache/'project';web=root/'web';(web/'src').mkdir(parents=True);(web/'src/.DS_Store').write_bytes(b'Bud1')
+        seen={}
+        def run(*args,**kwargs):
+            seen['left']=[path.relative_to(root).as_posix() for path in web.rglob('.DS_Store')];return SimpleNamespace(returncode=0,stdout='',stderr='')
+        with patch('backend.app.PROJECT',root),patch('backend.app.find_dashboard_builder',return_value=self.builder('1.0.0')),patch('backend.app.export_snapshot'), \
+                patch('backend.app.subprocess.run',side_effect=run),contextlib.redirect_stdout(io.StringIO()) as said:
+            build_dashboard(None)
+        self.assertEqual(seen,{'left':[]});self.assertIn('web/src/.DS_Store',said.getvalue())

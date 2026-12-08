@@ -123,9 +123,29 @@ def export_snapshot(registry, write=False):
     if write and path.parent.exists():path.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
     return data
 
+# Finder keeps a folder's view settings in a .DS_Store file beside what the folder holds.
+# The page's builder holds every file under web/src, outside the page's own content, and
+# under web/docs/components against its list of protected files, and reads one of these
+# as a file added without approval: the build refuses to run and the service cannot
+# start. The settings are not part of the page, so they are removed before the build;
+# Finder writes them again the next time it needs them.
+def remove_finder_settings(web):
+    removed=[]
+    for folder in (web/'src',web/'docs/components'):
+        if not folder.is_dir():continue
+        for path in sorted(folder.rglob('.DS_Store')):
+            # The folder the page's own files live in is not held against the list.
+            if (web/'src/content') in path.parents or not path.is_file():continue
+            try:path.unlink()
+            except OSError:continue
+            removed.append(path)
+    return removed
+
 def build_dashboard(engine):
     builder=find_dashboard_builder()
     export_snapshot(engine,write=True)
+    for path in remove_finder_settings(PROJECT/'web'):
+        print(f'已移除 {path.relative_to(PROJECT)}：这是 Finder 的文件夹视图设置，留着会让页面构建拒绝运行。',flush=True)
     result=subprocess.run([str(NODE),str(builder),'build','--project-dir',str(PROJECT/'web'),'--source'],cwd=PROJECT,capture_output=True,text=True)
     if result.returncode:raise RuntimeError('页面构建失败：'+result.stderr[-1500:]+result.stdout[-1000:])
 
