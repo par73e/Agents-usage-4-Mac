@@ -3,9 +3,28 @@
 .usage-range-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px; font-size:12px; color:var(--text); font-weight:500; margin-bottom:9px; }
 .usage-range-title { color:var(--secondary); font-weight:500; }
 .usage-range-quick { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; }
-.usage-range-quick button { border:1px solid transparent; border-radius:7px; padding:3px 9px; background:transparent; color:var(--secondary); font:inherit; font-size:12px; font-weight:500; cursor:pointer; transition:background-color .14s ease, color .14s ease, border-color .14s ease; }
-.usage-range-quick button:hover { background:var(--control-hover); color:var(--text); }
-.usage-range-quick button.is-active { background:color-mix(in srgb, var(--accent) 12%, var(--control)); border-color:color-mix(in srgb, var(--accent) 42%, transparent); color:var(--accent); font-weight:600; }
+.usage-range-quick > button, .usage-cycle-trigger { border:1px solid transparent; border-radius:7px; padding:3px 9px; background:transparent; color:var(--secondary); font:inherit; font-size:12px; font-weight:500; cursor:pointer; transition:background-color .14s ease, color .14s ease, border-color .14s ease; }
+.usage-range-quick > button:hover, .usage-cycle-trigger:hover, .usage-cycle-trigger.is-open { background:var(--control-hover); color:var(--text); }
+.usage-range-quick > button.is-active, .usage-cycle-trigger.is-active { background:color-mix(in srgb, var(--accent) 12%, var(--control)); border-color:color-mix(in srgb, var(--accent) 42%, transparent); color:var(--accent); font-weight:600; }
+.usage-range-quick-sep { width:1px; height:14px; margin:0 3px; background:var(--border-strong); opacity:.7; flex:none; }
+.usage-cycle-menu { position:relative; display:inline-flex; }
+.usage-cycle-trigger { display:inline-flex; align-items:center; gap:4px; }
+.usage-cycle-caret { flex:none; opacity:.75; transition:transform .16s ease; }
+.usage-cycle-trigger.is-open .usage-cycle-caret { transform:rotate(180deg); }
+.usage-cycle-popover { position:absolute; top:calc(100% + 6px); left:0; z-index:60; min-width:236px; max-width:min(300px, calc(100vw - 24px)); padding:6px; border:1px solid var(--border-strong); border-radius:11px; background:var(--surface-raised); box-shadow:0 16px 36px -12px rgb(0 0 0 / 36%); font-variant-numeric:tabular-nums; }
+.usage-cycle-group + .usage-cycle-group { margin-top:6px; padding-top:6px; border-top:1px solid var(--border); }
+.usage-cycle-group-label { padding:3px 8px 4px; font-size:10.5px; font-weight:600; color:var(--secondary); letter-spacing:.01em; }
+.usage-cycle-item { display:flex; flex-direction:column; gap:2px; width:100%; padding:7px 8px; border:0; border-radius:7px; background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer; transition:background-color .12s ease; }
+.usage-cycle-item:hover { background:var(--control-hover); }
+.usage-cycle-item.is-selected { background:color-mix(in srgb, var(--accent) 13%, transparent); }
+.usage-cycle-item:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.usage-cycle-item-top { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:12px; font-weight:500; }
+.usage-cycle-item.is-selected .usage-cycle-item-name { color:var(--accent); font-weight:600; }
+.usage-cycle-item-name { display:inline-flex; align-items:center; gap:6px; }
+.usage-cycle-tag { font-style:normal; font-size:10px; font-weight:500; padding:0 5px; border-radius:4px; color:var(--secondary); background:var(--control-hover); }
+.usage-cycle-item-rem { font-size:11px; font-weight:500; color:var(--secondary); }
+.usage-cycle-item.is-expired .usage-cycle-item-rem { color:var(--positive); }
+.usage-cycle-item-span { display:block; font-size:10.5px; font-weight:400; color:var(--secondary); }
 .usage-range-mode { color:var(--accent); font-size:11px; padding:2px 8px; border-radius:999px; background:color-mix(in srgb, var(--accent) 10%, transparent); }
 .usage-range-bounds-hint { margin-left:auto; font-size:11px; font-weight:400; color:var(--secondary); }
 .usage-range-line { position:relative; display:flex; gap:10px; align-items:center; }
@@ -80,6 +99,7 @@
   .usage-range-zone { flex:1; min-width:0; order:2; justify-content:flex-end; }
   .usage-range-zone select { max-width:none; min-width:0; flex:1; width:100%; }
   .usage-range-bounds-hint { display:none; }
+  .usage-cycle-popover { left:auto; right:0; }
   .usage-range-panel-hint { text-wrap:balance; }
 }
 @media (max-width:480px) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText, quotaResetState, nextResetTickMs} from '../web/src/content/dashboard/quota-view.js';
+import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText, quotaResetState, nextResetTickMs, quotaCycles, matchQuotaCycle, previousCycleRange} from '../web/src/content/dashboard/quota-view.js';
 const bins = [{start_ms:100,end_ms:200},{start_ms:200,end_ms:500},{start_ms:500,end_ms:600}];
 const point=(time,remaining=50)=>({timestamp_ms:time,remaining_percent:remaining,snapshot_id:String(time)});
 test('exact snapshots share equal-width token bin edges, including partial bins',()=>{
@@ -156,4 +156,42 @@ test('quotaResetState and nextResetTickMs drive live countdowns and expected-res
   // Hours away -> 15s tick; days away -> 60s tick
   assert.equal(nextResetTickMs([{ resets_at: '2026-12-11T13:00:00Z' }], base), 15_000);
   assert.equal(nextResetTickMs([{ resets_at: '2026-12-15T10:00:00Z' }], base), 60_000);
+});
+
+test('quotaCycles derives independent pool cycles, deduplicates legacy keys, and steps back cleanly',()=>{
+  const now = Date.parse('2026-12-11T15:50:00Z'); // 23:50 Asia/Shanghai
+  const agRows = [
+    { window_key: 'antigravity:3p-5h:300', plan_type: 'Claude and GPT models', window_minutes: 300, timestamp_ms: now - 60_000, remaining_percent: 44, resets_at: '2026-12-11T18:57:15Z' },
+    { window_key: 'antigravity:3p-weekly:10080', plan_type: 'Claude and GPT models', window_minutes: 10080, timestamp_ms: now - 60_000, remaining_percent: 22, resets_at: '2026-12-18T08:44:35Z' },
+    { window_key: 'antigravity:gemini-5h:300', plan_type: 'Gemini Models', window_minutes: 300, timestamp_ms: now - 60_000, remaining_percent: 52, resets_at: '2026-12-11T15:51:44Z' },
+    { window_key: 'antigravity:gemini-weekly:10080', plan_type: 'Gemini Models', window_minutes: 10080, timestamp_ms: now - 60_000, remaining_percent: 9, resets_at: '2026-12-13T03:25:50Z' },
+  ];
+  const groups = quotaCycles(agRows, 'Asia/Shanghai', now);
+  assert.deepEqual(groups.map(g => g.label), ['Gemini Models', 'Claude and GPT models']);
+  assert.deepEqual(groups[0].cycles.map(c => c.pillLabel), ['Gemini 7天', 'Gemini 5小时']);
+  assert.deepEqual(groups[1].cycles.map(c => c.pillLabel), ['Claude/GPT 7天', 'Claude/GPT 5小时']);
+  const gemini7d = groups[0].cycles[0];
+  assert.equal(gemini7d.start, '2026-12-06T11:25');
+  assert.equal(gemini7d.active, true);
+  assert.equal(gemini7d.followNow, true);
+  // Match active cycle and step back by one full 7-day cycle
+  assert.equal(matchQuotaCycle(groups, { start: '2026-12-06T11:25', end: '2026-12-11T23:51' }, true, null)?.key, gemini7d.key);
+  assert.equal(matchQuotaCycle(groups, { start: '2026-12-06T11:25', end: '2026-12-11T23:51' }, true, 'last7d'), null);
+  assert.deepEqual(previousCycleRange(gemini7d, 'Asia/Shanghai'), { start: '2026-11-29T11:25', end: '2026-12-06T11:25', timezone: 'Asia/Shanghai' });
+
+  // Codex: deduplicate legacy primary 7d slot, keep recently expired 5h as previous cycle, drop month-old expired unnamed window
+  const codexRows = [
+    { window_key: 'codex:primary:10080', plan_type: 'plus', window_minutes: 10080, timestamp_ms: Date.parse('2026-11-10T00:00:00Z'), remaining_percent: 10, resets_at: '2026-11-17T00:00:00Z' },
+    { window_key: 'codex:secondary:10080', plan_type: 'plus', window_minutes: 10080, timestamp_ms: Date.parse('2026-12-11T09:31:00Z'), remaining_percent: 68, resets_at: '2026-12-14T11:43:15Z' },
+    { window_key: 'codex:primary:300', plan_type: 'plus', window_minutes: 300, timestamp_ms: Date.parse('2026-12-11T09:31:00Z'), remaining_percent: 0, resets_at: '2026-12-11T09:32:38Z' },
+  ];
+  const codexGroups = quotaCycles(codexRows, 'Asia/Shanghai', now);
+  assert.equal(codexGroups.length, 1);
+  assert.deepEqual(codexGroups[0].cycles.map(c => c.pillLabel), ['Plus 7天', 'Plus 5小时']);
+  assert.equal(codexGroups[0].cycles[0].start, '2026-12-07T19:43');
+  assert.equal(codexGroups[0].cycles[0].active, true);
+  assert.equal(codexGroups[0].cycles[1].active, false);
+  assert.equal(codexGroups[0].cycles[1].start, '2026-12-11T12:32');
+  assert.equal(codexGroups[0].cycles[1].end, '2026-12-11T17:33');
+  assert.equal(matchQuotaCycle(codexGroups, { start: '2026-12-11T12:32', end: '2026-12-11T17:33' }, false, null)?.pillLabel, 'Plus 5小时');
 });

@@ -182,7 +182,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
     {syncIssue && <p className="usage-error" role="status">{syncIssue}</p>}
     <section className="usage-filter-surface" aria-label="平台、时间与用量筛选">
       <ProviderSwitch value={provider.key} onChange={onProviderChange} />
-      <TimeRangePicker value={applied} followNow={followNow} relativeKey={relativeKey} onApply={applyTimeRange} storageKey={"codex-usage:recent-ranges:" + provider.key} providerLabel={provider.label} providerCount={PROVIDERS.length} />
+      <TimeRangePicker value={applied} followNow={followNow} relativeKey={relativeKey} onApply={applyTimeRange} storageKey={"codex-usage:recent-ranges:" + provider.key} providerLabel={provider.label} providerCount={PROVIDERS.length} quotaRows={quotaAvailable(index) ? quotaRows : EMPTY} />
       <div className="usage-view-controls">
         <div className="usage-control-group"><span>粒度</span><SegmentedControl ariaLabel="时间粒度" value={granularity} onChange={setGranularity} options={[{value:"1h",label:"1 小时"},{value:"6h",label:"6 小时"},{value:"12h",label:"12 小时"},{value:"day",label:"天"}]} /></div>
         <SessionPicker options={result?.options || EMPTY} selection={selection} disabled={loading} onChange={setSelection} noun={noun} placeholder={provider.searchPlaceholder} timezone={zone} />

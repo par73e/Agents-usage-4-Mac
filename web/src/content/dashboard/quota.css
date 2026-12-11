@@ -86,15 +86,15 @@
 .usage-quota-reset-chip.is-imminent { color:var(--attention); border:1px solid color-mix(in srgb, var(--attention) 42%, transparent); background:color-mix(in srgb, var(--attention) 11%, transparent); }
 .usage-quota-reset-banner { display:flex; align-items:center; gap:8px; margin:12px 0 0; padding:8px 12px; border-radius:9px; border:1px solid color-mix(in srgb, var(--positive) 35%, var(--border)); background:color-mix(in srgb, var(--positive) 8%, var(--surface)); font-size:11.5px; line-height:1.55; color:var(--text); }
 .usage-quota-reset-dot { width:6px; height:6px; border-radius:50%; background:var(--positive); flex:none; }
-/* Primary (weekly/monthly) quota rows lead visually; 5-hour rows step down a size as supporting detail. */
+/* Primary (weekly/monthly) quota rows lead visually; 5-hour rows step down quietly as supporting detail. */
 .usage-quota-account-table tr[data-window-tier="primary"] td { font-size:12.5px; }
 .usage-quota-account-table tr[data-window-tier="primary"] td strong { font-size:14px; font-weight:650; }
-.usage-quota-account-table tr[data-window-tier="secondary"] td { padding-top:7px; padding-bottom:7px; font-size:11px; color:var(--secondary); }
-.usage-quota-account-table tr[data-window-tier="secondary"] td strong { font-size:11.5px; font-weight:550; }
-.usage-quota-account-table tr[data-window-tier="secondary"] td:not([data-tone="critical"]):not([data-tone="low"]):not([data-tone="reset"]) strong { color:var(--text); opacity:.85; }
-.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-meter { height:4px; vertical-align:2px; opacity:.85; }
-.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-rel { font-size:10px; }
-.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-chip { font-size:10px; padding:0 7px; }
+.usage-quota-account-table tr[data-window-tier="secondary"] td { padding-top:5px; padding-bottom:5px; font-size:10px; color:var(--secondary); opacity:.82; }
+.usage-quota-account-table tr[data-window-tier="secondary"] td strong { font-size:10.5px; font-weight:500; }
+.usage-quota-account-table tr[data-window-tier="secondary"] td:not([data-tone="critical"]):not([data-tone="low"]):not([data-tone="reset"]) strong { color:var(--secondary); }
+.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-meter { height:3px; vertical-align:2px; opacity:.65; }
+.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-rel { font-size:9.5px; }
+.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-chip { font-size:9.5px; padding:0 6px; line-height:1.45; }
 .usage-quota-account-table .usage-stale-chip { margin-left:8px; vertical-align:1px; }
 .usage-quota-account-note { margin:12px 0 0; font-size:11px; line-height:1.7; color:var(--secondary); }
 .usage-quota-fetch-note { margin:8px 0 0; font-size:11px; line-height:1.6; color:var(--attention); }
