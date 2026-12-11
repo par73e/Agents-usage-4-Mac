@@ -95,11 +95,10 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
   </DataComponent>;
   return <DataComponent id={id} queryId={queryId} kind="custom" title={`账户剩余额度 · ${windowTitle}`} description={description}
     variant="card" className="usage-quota-card" displayRows={view.points} sourceRows={evidence} scopeFilters={scopeFilters} headerControls={heading}>
-    <div className="usage-quota-meta" data-reviewed-rows><span>{planLabel(window.plan_type)} · {windowLabel(window.window_minutes)}</span><span>按账户统计 · 不随{scopeNoun}筛选</span>
-      <InfoTooltip label="这些数字的来源"><p>{isAg
-        ? `来自本机 agy usage --json（额度桶 ${window.limit_id}）。在启动或点击“立即同步”时采样并保存在本地，不含 AI Credits 余额数值。`
-        : `日志里把这一项记作 ${window.limit_id} / ${window.slot}。额度按账户统计，日志不含可靠的账户身份，切换账户也可能造成变化。`}</p></InfoTooltip></div>
-    <div className="usage-quota-meta" data-reviewed-rows><span>当前展示：{dateLabel(view.start, result.timezone)} ～ {dateLabel(view.end, result.timezone)} · {result.timezone}</span></div>
+    <div className="usage-quota-meta" data-reviewed-rows><span>{dateLabel(view.start, result.timezone)} ～ {dateLabel(view.end, result.timezone)}</span>
+      <InfoTooltip label="来源说明"><p>{isAg
+        ? `来自本机 agy usage --json（额度桶 ${window.limit_id}），不含 AI Credits 余额数值。`
+        : `日志项 ${window.limit_id} / ${window.slot}。按账户统计，不随${scopeNoun}筛选。`}</p></InfoTooltip></div>
     <div className="usage-quota-toolbar">
       <div className="usage-quota-legend"><span><i />额度快照</span>{showGapBackground && <span><i className="usage-quota-gap-key" />缺少记录</span>}<span><i className="usage-quota-event-key" />额度回升的区间</span></div>
       <div className="usage-quota-tools"><Switch label="显示缺失记录背景" checked={showGapBackground} onChange={onGapBackgroundChange} size="compact" />
@@ -131,7 +130,7 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
         tooltip={<SnapshotTooltip point={point} timezone={result.timezone} />}
         context={{ kind: "chart", chartType: "quota", label: dateLabel(point.timestamp, result.timezone, true), value: point.remaining_percent, row: point }}><span /></ChartMark>)}
     </div></div>
-    <div className="usage-model-caption" data-reviewed-rows><span>{number.format(view.points.length)} 条观测 · 与上方图表共用时间范围和缩放</span><span>最近观测 {dateLabel(latest.timestamp, result.timezone)}</span></div>
+    <div className="usage-model-caption" data-reviewed-rows><span>{number.format(view.points.length)} 条观测</span><span>最近观测 {dateLabel(latest.timestamp, result.timezone)}</span></div>
     {view.events.length > 0 && <details className="usage-quota-events" data-reviewed-rows><summary>观察到 {view.events.length} 次额度回升</summary><div className="usage-quota-event-table"><table><thead><tr><th>首次观察到</th><th>剩余额度变化</th><th>可能发生区间</th></tr></thead><tbody>{[...view.events].reverse().map(event => <tr key={event.id}><td><strong>{event.kind === "full_recovery" ? "恢复满额" : "额度回升"}</strong><span>{dateLabel(event.upper_timestamp, result.timezone, true)}</span></td><td>{event.remaining_before}% → {event.remaining_after}%</td><td>{dateLabel(event.lower_timestamp, result.timezone, true)} ～ {dateLabel(event.upper_timestamp, result.timezone, true)}<small>观测推断 · 原因未知{event.scheduled_reset_changed ? " · 预计重置时间也发生变化" : ""}</small></td></tr>)}</tbody></table></div></details>}
   </DataComponent>;
 }
@@ -139,8 +138,7 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
 // Shown for sources whose local records carry no quota snapshots. It is plain
 // copy: there are no rows behind it to inspect.
 export function QuotaUnavailable({ provider }) {
-  return <p className="usage-unavailable-line" role="note" aria-label="账户剩余额度"><strong>账户剩余额度</strong><span className="usage-unavailable-badge">未提供</span>
-    {provider.label} 的本地记录不含账户额度，不做展示，也不从 Token 用量换算百分比。</p>;
+  return <p className="usage-unavailable-line" role="note" aria-label="账户剩余额度" title={`${provider.label} 的本地记录不含账户额度，不从 Token 换算。`}><strong>账户剩余额度</strong><span className="usage-unavailable-badge">未提供</span></p>;
 }
 
 // What is left, for every plan the logs name: one line per plan and window with the
@@ -234,16 +232,11 @@ function QuotaAccounts({ result, windows, sourceRows, provider, fetchError, quot
             : reset.text && <small className="usage-quota-reset-rel">{reset.text}</small>}</> : "未记录"}</td>
         </tr>; })}</tbody>
     </table></div>
-    {resetReadyLabels.length > 0 && <p className="usage-quota-reset-banner" role="status">
+    {resetReadyLabels.length > 0 && <p className="usage-quota-reset-banner" role="status" title={isAg ? "已触发自动核验最新额度" : "按上次日志的预计重置时间推算，发起新会话后更新实测值"}>
       <span className="usage-quota-reset-dot" aria-hidden="true" />
-      <span>{resetReadyLabels.join("、")} 已到预计重置时间{isAg
-        ? (quotaRefreshing ? "，正在后台自动核验最新额度…" : "，已按预计时间自动触发实时核验。")
-        : "（按上次日志记录的重置时间实时推算；Codex 发起新会话后将更新为实测值）。"}</span>
+      <span>{resetReadyLabels.join("、")} {isAg && quotaRefreshing ? "已到重置时间，正在核验…" : "已到预计重置时间"}</span>
     </p>}
-    <p className="usage-quota-account-note" data-reviewed-rows>{isAg
-      ? "通过本机 agy usage --json 在启动、手动同步及预计重置时刻自动实时拉取并保存在本地；不含 AI Credits 数值余额，也不从 Token 用量换算百分比。"
-      : "按日志写明的套餐分组，倒计时按本机时钟实时更新。日志不带账号身份，同一套餐的多个账号合在一行。"}</p>
-    {fetchError && <p className="usage-quota-fetch-note" role="status">本轮未拉取到最新实时额度（{fetchError}），当前展示上次保存的快照。</p>}
+    {fetchError && <p className="usage-quota-fetch-note" role="status">额度拉取失败（{fetchError}），显示上次快照。</p>}
   </DataComponent>;
 }
 

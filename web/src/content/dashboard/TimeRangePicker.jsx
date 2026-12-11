@@ -183,8 +183,8 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
   const locale = useMemo(() => ({ ...zhCN, DatePicker: { ...zhCN.DatePicker, lang: { ...zhCN.DatePicker.lang, ok: "应用时间范围" } } }), []);
   // With every source selected, say that presets and the zone follow too.
   const hint = drag?.text || (scope === "all"
-    ? `快捷范围、时间范围和时区将一并应用到全部 ${providerCount} 个平台`
-    : `${zoneLabel(value.timezone)} · 点击端点改时分，长按拖动改日期；描边为今天`);
+    ? `将同步应用到全部 ${providerCount} 个平台`
+    : zoneLabel(value.timezone));
   // A Latin name gets the space the rest of the page puts between it and Chinese.
   const currentLabel = `仅${/^[A-Za-z]/.test(providerLabel) ? " " : ""}${providerLabel}`;
 
@@ -218,7 +218,6 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
           aria-pressed={relativeKey === preset.key} onClick={() => choosePreset(preset.key)}>{preset.label}</button>)}
       </div>
       {!isQuickPreset && <span className="usage-range-mode">{activeLabel}</span>}
-      <span className="usage-range-bounds-hint" title="可直接输入或粘贴完整日期时间，也可点选日历">起点包含 · 终点不包含</span>
     </div>
     <div className="usage-range-line" ref={line}>
       <div className="usage-range-stepper" role="group" aria-label="按当前跨度翻页">

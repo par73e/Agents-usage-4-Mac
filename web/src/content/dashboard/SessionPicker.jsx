@@ -88,7 +88,7 @@ export function SessionPicker({ options, selection, onChange, disabled, noun = "
           <button type="button" className="usage-session-only" disabled={disabled} title={`仅查看这个${noun}`} onClick={() => { onChange({ mode: "explicit", ids: [option.id] }); close(); }}>只看</button>
         </div>) : <p className="usage-picker-empty">{options.length ? `没有符合搜索的${noun}` : "当前时间内没有用量记录"}</p>}
       </div>
-      <div className="usage-picker-footer"><span>只列出所选时间内有 Token 消耗的{noun}</span><button type="button" className="usage-picker-done" onClick={close}>完成</button></div>
+      <div className="usage-picker-footer"><button type="button" className="usage-picker-done" onClick={close}>完成</button></div>
     </div>}
   </div>;
 }

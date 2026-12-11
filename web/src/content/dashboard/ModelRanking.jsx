@@ -3,8 +3,7 @@ import { Button, SegmentedControl, Switch } from "../../data-app-public.jsx";
 import { PROVIDERS } from "./providers.js";
 import { rankModels, foldedRows } from "./models.js";
 import { agentGradient } from "./agent-colors.js";
-import { short, exact, percent, wallText } from "./format.js";
-import { zoneLabel } from "./date-range.js";
+import { short, exact, percent } from "./format.js";
 import { downloadCsv } from "./csv.js";
 
 const SHOWN = 3;
@@ -39,7 +38,6 @@ export function ModelRanking({ state, provider, applied, merge, onMergeChange, c
       <Switch label="合并同一模型的不同写法" checked={merge} onChange={onMergeChange} size="compact" />
       <Button className="usage-export" onClick={exportCsv} disabled={!rows.length}>导出 CSV</Button>
     </div>
-    <p className="usage-rank-note">按当前时间范围（{wallText(applied.start)} ～ {wallText(applied.end)}，{zoneLabel(applied.timezone)}）统计全部{provider.noun}，不随上方的{provider.noun}筛选变化。</p>
     {scope === "all" && <div className="usage-rank-agents">
       <div className="usage-agents-bar" aria-hidden="true" style={agentWhole > 0 ? { background: agentGradient(agents.map(agent => ({ agent: agent.key, share: totals[agent.key] }))) } : undefined} />
       <ul className="usage-agents-list">{agents.map(agent => {
@@ -71,7 +69,7 @@ export function ModelRanking({ state, provider, applied, merge, onMergeChange, c
         </li>;
       })}</ol>
       {rows.length > SHOWN && <Button className="usage-rank-more" onClick={() => setAll(value => !value)} aria-expanded={all}>{all ? "收起" : `展开其余 ${rows.length - shown.length} 条`}</Button>}
-      {failed.length > 0 && <p className="usage-rank-note">未能读到 {failed.map(agent => agent.label).join("、")} 的用量，排名暂不含它们。点“立即同步”后再试。</p>}
+      {failed.length > 0 && <p className="usage-rank-note">未能读到 {failed.map(agent => agent.label).join("、")}，排名暂不含。</p>}
     </>}
   </section>;
 }

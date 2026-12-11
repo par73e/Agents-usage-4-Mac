@@ -28,7 +28,6 @@ export function SessionRanking({ options, selection, provider, onSelect, timezon
   return <section className="usage-rank-card" aria-label={`${noun}用量排名`} data-reviewed-rows>
     <div className="usage-rank-head"><h2>{noun}用量排名</h2><span className="usage-section-count">{rows.length} 个{noun}</span>
       <Button className="usage-export" onClick={exportCsv} disabled={!rows.length}>导出 CSV</Button></div>
-    <p className="usage-rank-note">按当前时间范围统计每个{noun}的用量。点一个{noun}只看它，再点一次恢复全部。</p>
     {!rows.length ? <p className="usage-rank-empty">这个时间范围内没有{noun}用量记录。</p> : <>
       <ol className="usage-rank-list usage-rank-list-sessions">{shown.map(row => {
         const only = row.id === onlyId;

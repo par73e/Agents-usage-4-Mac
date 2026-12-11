@@ -178,7 +178,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const modelCount = result && mergeVariants && plotResult.models.length !== result.models.length
     ? `${plotResult.models.length} 组模型（${result.models.length} 个名称）` : result ? `${result.models.length} 个模型` : "";
   return <>
-    <section className="usage-topline"><div><h1>Token 用量</h1><p>按时间、{noun}和模型查看 {provider.label} 的本地使用记录</p></div><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : localRefresh?.busy ? "usage-sync-busy" : ""}>{localRefresh?.error ? "同步中断，请手动重试" : localRefresh?.quotaRefreshing ? "日志已同步 · 正在后台刷新 Anti Gravity 实时额度…" : localRefresh?.busy ? `正在同步全部 ${PROVIDERS.length} 个平台的日志…` : localRefresh?.connected ? `上次同步 ${checkTime} · 刷新同时读取全部 ${PROVIDERS.length} 个平台` : "正在连接本机服务…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.quotaRefreshing ? "刷新额度中…" : localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
+    <section className="usage-topline"><h1>Token 用量</h1><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : localRefresh?.busy ? "usage-sync-busy" : ""}>{localRefresh?.error ? "同步中断" : localRefresh?.quotaRefreshing ? "刷新实时额度…" : localRefresh?.busy ? "正在同步…" : localRefresh?.connected ? `上次同步 ${checkTime}` : "正在连接…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.quotaRefreshing ? "刷新额度中…" : localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
     {syncIssue && <p className="usage-error" role="status">{syncIssue}</p>}
     <section className="usage-filter-surface" aria-label="平台、时间与用量筛选">
       <ProviderSwitch value={provider.key} onChange={onProviderChange} />
@@ -217,7 +217,6 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
       {result.models.length ? <section className="usage-models-section" aria-label="各模型用量">
         <div className="usage-section-head"><h2>各模型用量</h2><span className="usage-section-count">{modelCount}</span>
           <div className="usage-section-tools"><Switch label="合并不同写法" checked={mergeVariants} onChange={setMergeVariants} size="compact" /><Switch label="紧凑显示" checked={compactModels} onChange={setCompactModels} size="compact" /></div></div>
-        <p className="usage-section-note">{mode === "effort" ? "各图的占比按整个区间的 Token 计算。" : "缓存输入和推理输出均不重复计数。"}{mergeVariants ? "名称只差来源标记的模型已合并，例如斜杠前的 imported、auto。" : ""}</p>
         <SortableRegion id="usage-models" variant="freeform" className={compactModels ? "usage-models is-compact" : "usage-models"} authoredRevision={2}>
           {plotResult.models.map(group => <ModelChart id={modelId(group.key)} key={group.key + mode} group={group} result={plotResult} provider={provider} mode={mode} axis={axis} compact={compactModels} merge={mergeVariants} usageRows={result.evidenceRows} />)}
         </SortableRegion>
