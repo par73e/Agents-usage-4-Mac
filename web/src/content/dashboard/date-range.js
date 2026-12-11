@@ -2,9 +2,10 @@ export const RANGE_PRESETS = [
   { key: "last1h", label: "最近 1 小时", minutes: 60 },
   { key: "last6h", label: "最近 6 小时", minutes: 360 },
   { key: "last12h", label: "最近 12 小时", minutes: 720 },
-  { key: "last24h", label: "最近 24 小时", minutes: 1440 },
   { key: "today", label: "今天" },
   { key: "yesterday", label: "昨天" },
+  { key: "last24h", label: "最近 24 小时", minutes: 1440 },
+  { key: "thisWeek", label: "本周" },
   { key: "last7d", label: "最近 7 天", minutes: 10080 },
   { key: "last30d", label: "最近 30 天", minutes: 43200 },
 ];
@@ -24,6 +25,12 @@ export function presetRange(key, timezone, now = Date.now()) {
   const day = localMinute(new Date(now), timezone).slice(0, 10);
   if (preset.minutes) return { start: localMinute(new Date(endInstant - preset.minutes * 60000), timezone), end, timezone };
   if (key === "today") return { start: day + "T00:00", end, timezone };
+  if (key === "thisWeek") {
+    const noon = Date.parse(day + "T12:00:00Z");
+    const sinceMonday = (new Date(noon).getUTCDay() + 6) % 7;
+    const monday = new Date(noon - sinceMonday * 86400000).toISOString().slice(0, 10);
+    return { start: monday + "T00:00", end, timezone };
+  }
   const yesterday = new Date(Date.parse(day + "T12:00:00Z") - 86400000).toISOString().slice(0, 10);
   return { start: yesterday + "T00:00", end: day + "T00:00", timezone };
 }
@@ -75,6 +82,11 @@ const formatWall = ms => new Date(ms).toISOString().slice(0, 16);
 export function shiftRange(range, direction, relativeKey = null, now = Date.now()) {
   if (![1, -1].includes(direction) || rangeError(range)) return null;
   if (relativeKey === "today" && direction < 0) return presetRange("yesterday", range.timezone, now);
+  if (relativeKey === "thisWeek" && direction < 0) {
+    const thisWeek = presetRange("thisWeek", range.timezone, now);
+    const prevMonday = new Date(Date.parse(thisWeek.start.slice(0, 10) + "T12:00:00Z") - 7 * 86400000).toISOString().slice(0, 10);
+    return { start: prevMonday + "T00:00", end: thisWeek.start, timezone: range.timezone };
+  }
   const start = wallMs(range.start), end = wallMs(range.end), span = end - start;
   if (!(span > 0)) return null;
   if (direction < 0) {

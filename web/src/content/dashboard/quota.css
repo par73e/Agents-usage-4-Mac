@@ -62,6 +62,7 @@
 .usage-quota-account-table th,.usage-quota-account-table td { padding:10px 14px 10px 0; border-bottom:1px solid var(--border); white-space:nowrap; text-align:left; overflow:hidden; text-overflow:ellipsis; }
 .usage-quota-account-table thead th { font-weight:500; color:var(--secondary); }
 .usage-quota-account-table thead th:nth-child(1) { width:92px; }
+.usage-quota-account-table[data-provider="antigravity"] thead th:nth-child(1) { width:180px; }
 .usage-quota-account-table thead th:nth-child(2) { width:215px; }
 .usage-quota-account-table thead th:nth-child(3) { width:92px; }
 .usage-quota-account-table tbody tr:hover td { background:color-mix(in srgb, var(--control-hover) 55%, transparent); }
@@ -73,12 +74,30 @@
 .usage-quota-meter i { display:block; height:100%; border-radius:3px; background:var(--quota-line); transition:width .2s ease; }
 .usage-quota-account-table td[data-tone="critical"] .usage-quota-meter i { background:var(--negative); }
 .usage-quota-account-table td[data-tone="low"] .usage-quota-meter i { background:var(--attention); }
+.usage-quota-account-table td[data-tone="reset"] .usage-quota-meter i { background:var(--positive); opacity:.55; }
 .usage-quota-account-table td strong { font-weight:600; }
 .usage-quota-account-table td[data-tone="critical"] strong { color:var(--negative); }
 .usage-quota-account-table td[data-tone="low"] strong { color:var(--attention); }
+.usage-quota-account-table td[data-tone="reset"] strong { color:var(--secondary); font-weight:500; }
 .usage-quota-reset-rel { margin-left:8px; font-size:11px; color:var(--secondary); font-weight:400; }
+.usage-quota-reset-chip { display:inline-flex; align-items:center; margin-left:8px; padding:1px 8px; border-radius:999px; font-size:10.5px; font-weight:500; line-height:1.5; vertical-align:1px; }
+.usage-quota-reset-chip.is-reset { color:var(--positive); border:1px solid color-mix(in srgb, var(--positive) 42%, transparent); background:color-mix(in srgb, var(--positive) 11%, transparent); }
+.usage-quota-reset-chip.is-checking { color:var(--accent); border:1px solid color-mix(in srgb, var(--accent) 42%, transparent); background:color-mix(in srgb, var(--accent) 11%, transparent); }
+.usage-quota-reset-chip.is-imminent { color:var(--attention); border:1px solid color-mix(in srgb, var(--attention) 42%, transparent); background:color-mix(in srgb, var(--attention) 11%, transparent); }
+.usage-quota-reset-banner { display:flex; align-items:center; gap:8px; margin:12px 0 0; padding:8px 12px; border-radius:9px; border:1px solid color-mix(in srgb, var(--positive) 35%, var(--border)); background:color-mix(in srgb, var(--positive) 8%, var(--surface)); font-size:11.5px; line-height:1.55; color:var(--text); }
+.usage-quota-reset-dot { width:6px; height:6px; border-radius:50%; background:var(--positive); flex:none; }
+/* Primary (weekly/monthly) quota rows lead visually; 5-hour rows step down a size as supporting detail. */
+.usage-quota-account-table tr[data-window-tier="primary"] td { font-size:12.5px; }
+.usage-quota-account-table tr[data-window-tier="primary"] td strong { font-size:14px; font-weight:650; }
+.usage-quota-account-table tr[data-window-tier="secondary"] td { padding-top:7px; padding-bottom:7px; font-size:11px; color:var(--secondary); }
+.usage-quota-account-table tr[data-window-tier="secondary"] td strong { font-size:11.5px; font-weight:550; }
+.usage-quota-account-table tr[data-window-tier="secondary"] td:not([data-tone="critical"]):not([data-tone="low"]):not([data-tone="reset"]) strong { color:var(--text); opacity:.85; }
+.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-meter { height:4px; vertical-align:2px; opacity:.85; }
+.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-rel { font-size:10px; }
+.usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-chip { font-size:10px; padding:0 7px; }
 .usage-quota-account-table .usage-stale-chip { margin-left:8px; vertical-align:1px; }
 .usage-quota-account-note { margin:12px 0 0; font-size:11px; line-height:1.7; color:var(--secondary); }
+.usage-quota-fetch-note { margin:8px 0 0; font-size:11px; line-height:1.6; color:var(--attention); }
 /* The charts under the summary open from one line, like the totals table. */
 .usage-quota-details>summary { display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:2px 2px; font-size:12px; color:var(--secondary); }
 .usage-quota-details>summary::-webkit-details-marker { display:none; }

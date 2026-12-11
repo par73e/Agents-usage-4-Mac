@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText} from '../web/src/content/dashboard/quota-view.js';
+import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText, quotaResetState, nextResetTickMs} from '../web/src/content/dashboard/quota-view.js';
 const bins = [{start_ms:100,end_ms:200},{start_ms:200,end_ms:500},{start_ms:500,end_ms:600}];
 const point=(time,remaining=50)=>({timestamp_ms:time,remaining_percent:remaining,snapshot_id:String(time)});
 test('exact snapshots share equal-width token bin edges, including partial bins',()=>{
@@ -67,7 +67,7 @@ test('the summary groups windows by the plan the log states, the plan seen most 
     window('codex:primary:43200','free',43200,[point(5500)]),
   ]);
   assert.deepEqual(groups.map(group=>group.plan),['plus','free']);
-  assert.deepEqual(groups[0].windows.map(w=>w.key),['codex:primary:300','codex:secondary:10080']);
+  assert.deepEqual(groups[0].windows.map(w=>w.key),['codex:secondary:10080','codex:primary:300']);
   assert.deepEqual(groups[1].windows.map(w=>w.key),['codex:primary:43200']);
 });
 test('the latest observation is the last record in the range, or the one before it',()=>{
@@ -84,13 +84,13 @@ test('a plan without a record in the range keeps the balance of the window it wa
   assert.deepEqual(groups.map(group=>[group.plan,group.windows[0].key,quotaLatest(group.windows[0]).timestamp_ms]),
     [['plus','codex:primary:10080',1000],['free','codex:primary:43200',900]]);
 });
-test('of one plan the window seen more recently comes first, then the shorter one',()=>{
+test('of one plan the window seen more recently comes first, then the longer primary window above 5h',()=>{
   const groups=quotaAccounts([
     window('codex:primary:10080','plus',10080,[point(1000)]),
     window('codex:secondary:10080','plus',10080,[point(6000)],null,'secondary'),
     window('codex:primary:300','plus',300,[point(6000)]),
   ]);
-  assert.deepEqual(groups[0].windows.map(w=>w.key),['codex:primary:300','codex:secondary:10080','codex:primary:10080']);
+  assert.deepEqual(groups[0].windows.map(w=>w.key),['codex:secondary:10080','codex:primary:300','codex:primary:10080']);
 });
 test('a window whose records never state a plan is not named from its length',()=>{
   assert.equal(planLabel('plus'),'Plus');assert.equal(planLabel('free'),'Free');assert.equal(planLabel('ultra'),'ultra');
@@ -109,7 +109,7 @@ test('the charts follow the summary, a window the summary leaves out closing the
     window('codex:primary:43200','free',43200,[point(5500)]),
     window('codex:secondary:10080','plus',10080,[point(6000)],null,'secondary'),
   ]);
-  assert.deepEqual(order.map(w=>w.key),['codex:primary:300','codex:secondary:10080','codex:primary:43200','codex:primary:10080']);
+  assert.deepEqual(order.map(w=>w.key),['codex:secondary:10080','codex:primary:300','codex:primary:43200','codex:primary:10080']);
   // A plan seen only before the range keeps its place, after the plans seen in it.
   const quiet=quotaChartOrder([window('codex:primary:10080','plus',10080,[],point(1000)),window('codex:primary:300','plus',300,[point(6000)]),window('codex:primary:43200','free',43200,[],point(900))]);
   assert.deepEqual(quiet.map(w=>w.key),['codex:primary:300','codex:primary:43200','codex:primary:10080']);
@@ -124,4 +124,36 @@ test('quota tone and reset relative text reflect recorded values without inventi
   assert.equal(resetRelativeText('2026-12-11T12:30:00Z', base),'约 2 小时 30 分后');
   assert.equal(resetRelativeText('2026-12-14T10:00:00Z', base),'约 3 天后');
   assert.equal(resetRelativeText(null, base),'');
+});
+test('antigravity quota groups place Gemini Models above Claude and GPT models with weekly above 5h',()=>{
+  const windows=[
+    window('antigravity:3p-5h:300','Claude and GPT models',300,[point(6000,0)]),
+    window('antigravity:3p-weekly:10080','Claude and GPT models',10080,[point(6000,50)],null,'secondary'),
+    window('antigravity:gemini-5h:300','Gemini Models',300,[point(6000,79)]),
+    window('antigravity:gemini-weekly:10080','Gemini Models',10080,[point(6000,15)],null,'secondary'),
+  ];
+  assert.deepEqual(quotaAccounts(windows).map(group=>group.plan),['Gemini Models','Claude and GPT models']);
+  assert.deepEqual(quotaChartOrder(windows).map(w=>w.key),[
+    'antigravity:gemini-weekly:10080','antigravity:gemini-5h:300','antigravity:3p-weekly:10080','antigravity:3p-5h:300',
+  ]);
+});
+test('quotaResetState and nextResetTickMs drive live countdowns and expected-reset indicators',()=>{
+  const base = Date.parse('2026-12-11T10:00:00Z');
+  const observed = base - 3600_000;
+  // Already passed reset time with <100% observed before reset -> expected_reset
+  const expired = quotaResetState({ remaining_percent: 0, timestamp_ms: observed, resets_at: '2026-12-11T09:59:00Z' }, base);
+  assert.equal(expired.phase, 'expected_reset');assert.equal(expired.expectedReset, true);assert.equal(expired.text, '预计已重置');
+  // Already 100% after reset -> past (not flagged as pending reset)
+  const full = quotaResetState({ remaining_percent: 100, timestamp_ms: observed, resets_at: '2026-12-11T09:59:00Z' }, base);
+  assert.equal(full.phase, 'past');assert.equal(full.expectedReset, false);
+  // Within 60s -> second-level imminent countdown & 1s tick
+  const soon = quotaResetState({ remaining_percent: 15, timestamp_ms: observed, resets_at: '2026-12-11T10:00:42Z' }, base);
+  assert.equal(soon.phase, 'imminent');assert.equal(soon.text, '42 秒后重置');
+  assert.equal(nextResetTickMs([{ resets_at: '2026-12-11T10:00:42Z' }], base), 1000);
+  // Within 5m -> min + sec countdown
+  const mins = quotaResetState({ remaining_percent: 15, timestamp_ms: observed, resets_at: '2026-12-11T10:02:15Z' }, base);
+  assert.equal(mins.phase, 'imminent');assert.equal(mins.text, '2 分 15 秒后重置');
+  // Hours away -> 15s tick; days away -> 60s tick
+  assert.equal(nextResetTickMs([{ resets_at: '2026-12-11T13:00:00Z' }], base), 15_000);
+  assert.equal(nextResetTickMs([{ resets_at: '2026-12-15T10:00:00Z' }], base), 60_000);
 });

@@ -278,12 +278,36 @@ function DataAppRefreshControl({ generatedAt, getActionHref, published, schedule
     setDays(["MO", "WE", "FR"]);
   }, [open]);
 
-  if (localRefresh) return <button type="button" className="freshness freshness-button dashboard-refresh-trigger"
-    aria-label="立即同步本机日志" title="点击读取并同步本机日志" disabled={localRefresh.busy}
-    onClick={() => void localRefresh.refresh()}>
-    <Icon name={localRefresh.busy ? "spinner" : "refresh"} size={16} />
-    <span><ReviewedFreshness generatedAt={generatedAt} /></span>
-  </button>;
+  const localBusy = Boolean(localRefresh?.busy);
+  const wasBusy = useRef(localBusy);
+  const [settled, setSettled] = useState(false);
+
+  useEffect(() => {
+    if (localBusy) {
+      wasBusy.current = true;
+      setSettled(false);
+      return;
+    }
+    if (!wasBusy.current) return;
+    wasBusy.current = false;
+    setSettled(true);
+    const timer = setTimeout(() => setSettled(false), 520);
+    return () => clearTimeout(timer);
+  }, [localBusy]);
+
+  if (localRefresh) {
+    const iconState = localBusy ? "loading" : settled ? "settled" : "idle";
+    return <button type="button" className="freshness freshness-button dashboard-refresh-trigger"
+      data-refresh-state={iconState}
+      aria-label="立即同步本机日志" title="点击读取并同步本机日志" disabled={localBusy}
+      onClick={() => void localRefresh.refresh()}>
+      <span className="dashboard-refresh-icon-stack" data-refresh-state={iconState} aria-hidden="true">
+        <Icon name="spinner" size={16} className="dashboard-refresh-spinner" />
+        <Icon name="refresh" size={16} className="dashboard-refresh-arrow" />
+      </span>
+      <span><ReviewedFreshness generatedAt={generatedAt} /></span>
+    </button>;
+  }
 
   return (
     <>

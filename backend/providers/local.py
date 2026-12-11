@@ -7,13 +7,15 @@ import json
 import threading
 import time
 from ..engine import query_usage
+from ..quota import deduplicate_quota
 
 UTC=timezone.utc
 
 
-def generation_of(key,rows):
+def generation_of(key,rows,quota_rows=None):
     """Content identity of a row set; an unchanged source keeps its value."""
-    return f'{key}-'+hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()[:16]
+    payload=[rows,quota_rows] if quota_rows else rows
+    return f'{key}-'+hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()[:16]
 
 
 def count(value):
@@ -68,19 +70,28 @@ class LocalProvider:
     def scan(self):
         raise NotImplementedError
 
+    def scan_quota(self, stats):
+        return list(self.quota_rows)
+
     def refresh(self):
         with self.lock:
             began=time.monotonic()
             rows,files,stats=self.scan()
+            wait_quota=getattr(self,'_wait_quota',True)
+            quota_raw=self.scan_quota(stats,wait_quota=wait_quota) if hasattr(self,'_wait_quota') else self.scan_quota(stats)
+            quota_rows,quota_conflicts=deduplicate_quota(quota_raw) if quota_raw else ([],0)
             self.rows=sorted(rows,key=lambda row:(row['timestamp_ms'],row['response_id']))
-            self.generation=generation_of(self.key,self.rows)
+            self.quota_rows=quota_rows
+            self.generation=generation_of(self.key,self.rows,self.quota_rows)
             self.status={'generation':self.generation,'provider':self.key,'updated_at':datetime.now(UTC).isoformat(),
                          'record_count':len(self.rows),'file_count':files,
                          'first':self.rows[0]['timestamp'] if self.rows else None,'latest':self.rows[-1]['timestamp'] if self.rows else None,
                          'unknown_model':sum(r['model']=='unknown' for r in self.rows),'unknown_effort':sum(r['effort']=='unknown' for r in self.rows),
                          'session_kind':self.session_kind,'capabilities':list(self.capabilities),
-                         # No local source for these exists; the page says so rather than estimating.
-                         'quota_record_count':0,'quota_first':None,'quota_latest':None,
+                         'quota_record_count':len(self.quota_rows),
+                         'quota_first':self.quota_rows[0]['timestamp'] if self.quota_rows else None,
+                         'quota_latest':self.quota_rows[-1]['timestamp'] if self.quota_rows else None,
+                         'quota_conflicts':quota_conflicts,
                          'index_coverage':{'available':False,'missing_log_files':0},'scan':dict(stats),'scan_seconds':round(time.monotonic()-began,3)}
             return self.status.copy()
 

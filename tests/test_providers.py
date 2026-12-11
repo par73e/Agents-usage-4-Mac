@@ -197,9 +197,10 @@ def reply(step,at='2026-11-30T02:03:04Z',model='gemini-4-hydrogen-high',**fields
 class AntigravityTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
-        # No test reads the conversations of the person running it.
+        # No test reads the conversations or invokes the live CLI of the person running it.
         for name,folder in (('DEFAULT_TITLES','titles'),('DEFAULT_CLI','no-cli')):
             own=patch.object(antigravity,name,self.root/folder/'none');own.start();self.addCleanup(own.stop)
+        no_quota=patch.object(antigravity,'DEFAULT_QUOTA_FETCHER',None);no_quota.start();self.addCleanup(no_quota.stop)
 
     def write(self,relative,data):
         path=self.root/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps(data));return path
@@ -347,10 +348,68 @@ class AntigravityTest(unittest.TestCase):
         self.assertNotIn('cli_records',self.provider.status['scan'])
         self.assertEqual(self.provider.query(RANGE)['models'],[])
 
+    def test_agy_usage_quota_parses_persists_and_survives_fetch_errors(self):
+        sample={
+            'status':'SUCCESS',
+            'command':{'name':'usage','data':{'groups':[
+                {'name':'Gemini Models','buckets':[
+                    {'id':'gemini-weekly','window':'weekly','remaining_fraction':0.1538,'reset_time':'2026-11-26T03:25:50Z'},
+                    {'id':'gemini-5h','window':'5h','remaining_fraction':0.8293,'reset_time':'2026-11-24T15:51:44Z'},
+                ]},
+                {'name':'Claude and GPT models','buckets':[
+                    {'id':'3p-5h','window':'5h','remaining_fraction':0,'reset_time':'2026-11-24T13:44:35Z'},
+                    {'id':'3p-bad','window':'weird','remaining_fraction':0.5},
+                ]},
+            ]}},
+        }
+        t1=datetime(2026,11,24,10,0,0,tzinfo=timezone.utc)
+        rows=antigravity.parse_agy_usage(sample,t1)
+        self.assertEqual(len(rows),3)
+        by_id={row['limit_id']:row for row in rows}
+        self.assertEqual((by_id['gemini-weekly']['plan_type'],by_id['gemini-weekly']['window_minutes'],by_id['gemini-weekly']['remaining_percent'],by_id['gemini-weekly']['used_percent']),
+                         ('Gemini Models',10080,15,85))
+        self.assertEqual((by_id['gemini-5h']['slot'],by_id['gemini-5h']['window_minutes'],by_id['gemini-5h']['remaining_percent']),('primary',300,83))
+        self.assertEqual((by_id['3p-5h']['plan_type'],by_id['3p-5h']['remaining_percent'],by_id['3p-5h']['used_percent']),('Claude and GPT models',0,100))
+
+        db=self.root/'quota.sqlite'
+        provider=antigravity.Provider(self.root/'ledger',database=db,quota_fetcher=lambda:antigravity.parse_agy_usage(sample,t1))
+        provider.refresh()
+        self.assertIn('quota_snapshots',provider.status['capabilities'])
+        self.assertEqual(provider.status['quota_record_count'],3)
+        self.assertEqual(provider.status['scan']['quota_live_fetched'],3)
+        result=provider.query(RANGE)
+        self.assertEqual(len(result['quota']['windows']),3)
+
+        # A subsequent refresh whose live fetch fails keeps all snapshots persisted in SQLite.
+        restarted=antigravity.Provider(self.root/'ledger',database=db,quota_fetcher=lambda:(_ for _ in ()).throw(RuntimeError('offline')))
+        restarted.refresh()
+        self.assertEqual(restarted.status['quota_record_count'],3)
+        self.assertIn('offline',restarted.status['scan']['quota_fetch_error'])
+        self.assertEqual(len(restarted.query(RANGE)['quota']['windows']),3)
+
+        # Non-blocking refresh returns immediately with stored rows while live quota runs in background.
+        import threading
+        gate=threading.Event()
+        t2=datetime(2026,11,24,11,0,0,tzinfo=timezone.utc)
+        def slow_fetch():
+            gate.wait(5)
+            return antigravity.parse_agy_usage(sample,t2)
+        bg=antigravity.Provider(self.root/'ledger',database=db,quota_fetcher=slow_fetch)
+        status=bg.refresh(wait_quota=False)
+        self.assertTrue(status['quota_refreshing'])
+        self.assertEqual(status['quota_record_count'],3)
+        before_gen=bg.generation
+        gate.set()
+        bg._quota_thread.join(timeout=5)
+        self.assertFalse(bg.quota_refreshing)
+        self.assertEqual(bg.status['quota_record_count'],6)
+        self.assertNotEqual(bg.generation,before_gen)
+
 
 class RegistryTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
+        no_quota=patch.object(antigravity,'DEFAULT_QUOTA_FETCHER',None);no_quota.start();self.addCleanup(no_quota.stop)
         (self.root/'codex/sessions').mkdir(parents=True)
         (self.root/'codex/sessions/one.jsonl').write_text(json.dumps(context())+'\n'+json.dumps(usage())+'\n')
         (self.root/'claude').mkdir();(self.root/'pulse/acct').mkdir(parents=True)
@@ -415,6 +474,10 @@ class RegistryTest(unittest.TestCase):
         # Both stay until a scan reads every source again.
         self.assertEqual(sync.status()['refresh_failures'],{'codex':'disk busy','antigravity':'denied'})
         self.assertIsNone(sync.scan()['refresh_error']);self.assertEqual(sync.status()['refresh_failures'],{})
+        # Lightweight quota-only refresh returns status cleanly without re-scanning other providers.
+        with patch.object(self.registry.engine('codex'),'refresh',side_effect=AssertionError('should not scan codex')):
+            qstatus=sync.refresh_quota('antigravity')
+        self.assertEqual(qstatus['generation'],self.registry.generation)
 
     def test_labels_come_from_one_place(self):
         # The snapshot's platform names and the error text must not drift apart.
@@ -428,6 +491,8 @@ class RegistryTest(unittest.TestCase):
         for name in ('claude_usage','antigravity_usage'):
             self.assertLessEqual(required,set(data['queries'][name]['source']))
             self.assertIn('不从 Token 用量换算额度',''.join(data['queries'][name]['source']['caveats']))
+        self.assertIn('antigravity_quota',data['queries'])
+        self.assertLessEqual(required,set(data['queries']['antigravity_quota']['source']))
         self.assertEqual([(row['provider'],row['label']) for row in data['queries']['providers']['rows']],[('codex','Codex'),('claude','Claude Code'),('antigravity','Anti Gravity')])
         for row in data['queries']['providers']['rows']:
             self.assertEqual(json.loads(row['status_json'])['generation'],self.registry.engine(row['provider']).generation)

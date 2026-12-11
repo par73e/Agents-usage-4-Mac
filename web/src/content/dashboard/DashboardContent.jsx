@@ -178,7 +178,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const modelCount = result && mergeVariants && plotResult.models.length !== result.models.length
     ? `${plotResult.models.length} 组模型（${result.models.length} 个名称）` : result ? `${result.models.length} 个模型` : "";
   return <>
-    <section className="usage-topline"><div><h1>Token 用量</h1><p>按时间、{noun}和模型查看 {provider.label} 的本地使用记录</p></div><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : localRefresh?.busy ? "usage-sync-busy" : ""}>{localRefresh?.error ? "同步中断，请手动重试" : localRefresh?.busy ? `正在同步全部 ${PROVIDERS.length} 个平台的日志…` : localRefresh?.connected ? `上次同步 ${checkTime} · 刷新同时读取全部 ${PROVIDERS.length} 个平台` : "正在连接本机服务…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
+    <section className="usage-topline"><div><h1>Token 用量</h1><p>按时间、{noun}和模型查看 {provider.label} 的本地使用记录</p></div><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : localRefresh?.busy ? "usage-sync-busy" : ""}>{localRefresh?.error ? "同步中断，请手动重试" : localRefresh?.quotaRefreshing ? "日志已同步 · 正在后台刷新 Anti Gravity 实时额度…" : localRefresh?.busy ? `正在同步全部 ${PROVIDERS.length} 个平台的日志…` : localRefresh?.connected ? `上次同步 ${checkTime} · 刷新同时读取全部 ${PROVIDERS.length} 个平台` : "正在连接本机服务…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.quotaRefreshing ? "刷新额度中…" : localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
     {syncIssue && <p className="usage-error" role="status">{syncIssue}</p>}
     <section className="usage-filter-surface" aria-label="平台、时间与用量筛选">
       <ProviderSwitch value={provider.key} onChange={onProviderChange} />
@@ -211,7 +211,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
         {isZoomed && <button type="button" className="usage-zoom-reset" onClick={() => setZoom([0, result.bins.length - 1])}>重置缩放</button>}
       </div>}
       <TotalUsageChart result={plotResult} quiet={quiet} mode={mode} provider={provider} comparison={comparison} onTrimRange={showRange} />
-      {quotaAvailable(index) ? <QuotaCharts result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} /> : <QuotaUnavailable provider={provider} />}
+      {quotaAvailable(index) ? <QuotaCharts provider={provider} index={index} result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} quotaRefreshing={Boolean(localRefresh?.quotaRefreshing)} onRefreshQuota={localRefresh?.refreshQuota} /> : <QuotaUnavailable provider={provider} />}
       <ModelRanking state={agentModels} provider={provider} applied={applied} merge={mergeVariants} onMergeChange={setMergeVariants} currentModelKeys={currentModelKeys} onJumpModel={jumpToModel} onSelectProvider={onProviderChange} />
       <SessionRanking options={result.options || EMPTY} selection={selection} provider={provider} onSelect={pickSession} timezone={zone} />
       {result.models.length ? <section className="usage-models-section" aria-label="各模型用量">

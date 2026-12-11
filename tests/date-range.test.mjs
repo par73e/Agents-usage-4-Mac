@@ -72,3 +72,16 @@ test('stepping a range backward and forward preserves wall-clock span and clamps
   assert.deepEqual(shiftRange(today, -1, 'today', now), presetRange('yesterday', 'Asia/Shanghai', now));
   assert.equal(shiftRange(today, 1, 'today', now), null);
 });
+test('thisWeek starts on Monday 00:00 in the selected timezone and steps back to last natural week', () => {
+  // 2026-10-26 is a Monday in Asia/Shanghai -> starts on 2026-10-26T00:00.
+  assert.deepEqual(presetRange('thisWeek', 'Asia/Shanghai', now), { start:'2026-10-26T00:00', end:'2026-10-26T10:37', timezone:'Asia/Shanghai' });
+  // 2026-12-11 is a Friday -> Monday is 2026-12-07.
+  const friday = Date.parse('2026-12-11T14:52:00Z'); // 22:52 Asia/Shanghai
+  assert.deepEqual(presetRange('thisWeek', 'Asia/Shanghai', friday), { start:'2026-12-07T00:00', end:'2026-12-11T22:53', timezone:'Asia/Shanghai' });
+  // 2026-12-13 is a Sunday -> Monday is still 2026-12-07.
+  const sunday = Date.parse('2026-12-13T10:00:00Z'); // 18:00 Asia/Shanghai
+  assert.deepEqual(presetRange('thisWeek', 'Asia/Shanghai', sunday), { start:'2026-12-07T00:00', end:'2026-12-13T18:01', timezone:'Asia/Shanghai' });
+  // Stepping back from thisWeek lands on the full previous natural week (Mon 00:00 -> Mon 00:00).
+  const week = presetRange('thisWeek', 'Asia/Shanghai', friday);
+  assert.deepEqual(shiftRange(week, -1, 'thisWeek', friday), { start:'2026-11-30T00:00', end:'2026-12-07T00:00', timezone:'Asia/Shanghai' });
+});

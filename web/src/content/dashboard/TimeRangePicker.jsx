@@ -166,9 +166,10 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
   const canStepForward = !followNow && Boolean(shiftRange(value, 1, relativeKey));
   const QUICK_PRESETS = [
     { key: "last6h", label: "6 小时" },
-    { key: "last24h", label: "24 小时" },
     { key: "today", label: "今天" },
     { key: "yesterday", label: "昨天" },
+    { key: "last24h", label: "24 小时" },
+    { key: "thisWeek", label: "本周" },
     { key: "last7d", label: "7 天" },
     { key: "last30d", label: "30 天" },
   ];

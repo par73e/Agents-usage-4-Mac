@@ -1,5 +1,6 @@
 """Unified local usage sources; each returns Codex-compatible rows."""
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import threading
@@ -29,24 +30,34 @@ class ProviderRegistry:
     """
     def __init__(self, codex_root, database, claude_root=None, antigravity_root=None, antigravity_cli=None):
         self.lock=threading.RLock()
-        self.engines={'codex':Engine(codex_root,database),'claude':claude.Provider(claude_root),'antigravity':antigravity.Provider(antigravity_root,cli=antigravity_cli)}
+        self.engines={'codex':Engine(codex_root,database),'claude':claude.Provider(claude_root),'antigravity':antigravity.Provider(antigravity_root,cli=antigravity_cli,database=database)}
 
     def engine(self,name):
         if name not in self.engines:raise QueryError('不支持这个智能体数据源。')
         return self.engines[name]
 
-    def refresh(self):
-        # Callers serialize scans (LogSync holds its own lock). This lock stays
-        # free during the refresh so status remains readable while sources are read.
+    def refresh(self, wait_quota=True):
+        # Callers serialize scans (LogSync holds its own lock). Run every source
+        # in parallel so disk scans never queue behind each other.
         statuses={};failures={}
-        for name,engine in self.engines.items():
-            try:statuses[name]=engine.refresh()
-            except Exception as exc:
-                # One unreadable source must not stop the others from refreshing.
-                failures[name]=str(exc)
+        def run(name, engine):
+            if name=='antigravity' and not wait_quota:
+                return engine.refresh(wait_quota=False)
+            return engine.refresh()
+        with ThreadPoolExecutor(max_workers=max(1,len(self.engines))) as pool:
+            futures={name:pool.submit(run,name,engine) for name,engine in self.engines.items()}
+            for name in self.engines:
+                try:statuses[name]=futures[name].result()
+                except Exception as exc:
+                    # One unreadable source must not stop the others from refreshing.
+                    failures[name]=str(exc)
         # The refreshed sources keep their new rows; the page names the failed ones.
         if failures:raise RefreshFailed(failures)
         return statuses
+
+    @property
+    def quota_refreshing(self):
+        return any(getattr(engine,'quota_refreshing',False) for engine in self.engines.values())
 
     @property
     def generation(self):

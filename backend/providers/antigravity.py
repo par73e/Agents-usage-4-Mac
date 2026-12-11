@@ -6,17 +6,117 @@ from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
 import json
+import math
 import re
+import shutil
 import sqlite3
+import subprocess
+import threading
 from .local import LocalProvider, ParsedFiles, count
+from ..quota import deduplicate_quota
 
 EFFORTS={'none','minimal','low','medium','high','xhigh','max','ultra'}
 # The ledger writes "XHigh", not "Xhigh".
 EFFORT_TITLES={'xhigh':'XHigh'}
 LABEL=re.compile(r'^(.*) \(([^()]*)\)$')
+WINDOW_SPEC=re.compile(r'^(\d+)([mhd])$')
 UTC=timezone.utc
 DEFAULT_TITLES=Path('~/.gemini/antigravity/conversation_summaries.db')
 DEFAULT_CLI=Path('~/.gemini/antigravity-cli')
+_UNSET=object()
+
+
+def agy_executable():
+    """Locate the installed ``agy`` CLI even when launched with a minimal PATH."""
+    found=shutil.which('agy')
+    if found:return found
+    for candidate in (Path.home()/'.local/bin/agy',Path('/opt/homebrew/bin/agy'),Path('/usr/local/bin/agy'),Path.home()/'.gemini/antigravity-cli/bin/agy'):
+        if candidate.is_file():return str(candidate)
+    return None
+
+
+def _window_minutes(window):
+    """Map an ``agy usage`` window name to ``(minutes, slot)``."""
+    if not isinstance(window,str):return None
+    text=window.strip().lower()
+    if text=='weekly':return 10080,'secondary'
+    if text=='daily':return 1440,'primary'
+    if text=='monthly':return 43200,'secondary'
+    match=WINDOW_SPEC.match(text)
+    if not match:return None
+    amount,unit=int(match[1]),match[2]
+    if amount<=0:return None
+    minutes=amount*({'m':1,'h':60,'d':1440}[unit])
+    return minutes,('primary' if minutes<=1440 else 'secondary')
+
+
+def parse_agy_usage(payload, sampled_at=None):
+    """Parse ``agy usage --json`` output into Codex-compatible quota snapshot rows.
+
+    Only observed remaining percentages, reset deadlines, and model group names
+    are kept. Never fabricates AI credits balances or account identities.
+    """
+    if not isinstance(payload,dict):return []
+    command=payload.get('command')
+    data=command.get('data') if isinstance(command,dict) else None
+    groups=data.get('groups') if isinstance(data,dict) else None
+    if not isinstance(groups,list):return []
+    instant=(sampled_at or datetime.now(UTC)).astimezone(UTC).replace(microsecond=0)
+    ts_iso=instant.isoformat()
+    ts_ms=int(instant.timestamp()*1000)
+    rows=[]
+    for group in groups:
+        if not isinstance(group,dict):continue
+        group_name=group.get('name')
+        plan=group_name.strip()[:64] if isinstance(group_name,str) and group_name.strip() else None
+        buckets=group.get('buckets')
+        if not isinstance(buckets,list):continue
+        for bucket in buckets:
+            if not isinstance(bucket,dict):continue
+            limit_id=bucket.get('id')
+            if not isinstance(limit_id,str) or not limit_id.strip():continue
+            limit_id=limit_id.strip()
+            parsed_window=_window_minutes(bucket.get('window'))
+            if not parsed_window:continue
+            minutes,slot=parsed_window
+            fraction=bucket.get('remaining_fraction')
+            if isinstance(fraction,bool) or not isinstance(fraction,(int,float)) or not math.isfinite(fraction) or not 0<=fraction<=1:
+                continue
+            remaining=max(0,min(100,round(fraction*100)))
+            used=100-remaining
+            reset_raw=bucket.get('reset_time')
+            reset_at=None
+            if isinstance(reset_raw,str) and reset_raw.strip():
+                try:
+                    reset_dt=datetime.fromisoformat(reset_raw.strip().replace('Z','+00:00'))
+                    if reset_dt.tzinfo is not None:reset_at=reset_dt.astimezone(UTC).isoformat()
+                except ValueError:pass
+            row={'timestamp':ts_iso,'timestamp_ms':ts_ms,'limit_id':limit_id,'slot':slot,
+                 'window_minutes':minutes,'window_key':f'antigravity:{limit_id}:{minutes}',
+                 'used_percent':used,'remaining_percent':remaining,'resets_at':reset_at}
+            row['snapshot_id']=hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()[:24]
+            row['plan_type']=plan
+            rows.append(row)
+    return rows
+
+
+def fetch_agy_usage(executable=None, timeout=12):
+    """Query the local ``agy usage --json`` command for live account quota snapshots."""
+    binary=executable or agy_executable()
+    if not binary:raise FileNotFoundError('未找到 agy 命令行工具')
+    proc=subprocess.run([str(binary),'usage','--json'],capture_output=True,text=True,timeout=timeout)
+    if proc.returncode!=0:
+        detail=(proc.stderr or proc.stdout or '').strip().splitlines()
+        reason=detail[-1][:120] if detail else f'退出码 {proc.returncode}'
+        raise RuntimeError(f'agy usage 执行失败（{reason}）')
+    try:payload=json.loads(proc.stdout)
+    except ValueError as exc:raise RuntimeError('agy usage 返回了无法解析的 JSON') from exc
+    rows=parse_agy_usage(payload,datetime.now(UTC))
+    if not rows:raise RuntimeError('agy usage 未返回有效的额度桶')
+    return rows
+
+
+DEFAULT_QUOTA_FETCHER=fetch_agy_usage
 
 
 class Titles:
@@ -101,8 +201,9 @@ def model_label(identifier):
 class Provider(LocalProvider):
     key='antigravity'
     session_kind='任务'
+    capabilities=('quota_snapshots',)
 
-    def __init__(self, root=None, titles=None, cli=None):
+    def __init__(self, root=None, titles=None, cli=None, database=None, quota_fetcher=_UNSET):
         super().__init__()
         self.root=(root or Path.home()/'.gemini/antigravity/sidecar_data/antigravity-pulse/panel/data/usage-v1').expanduser()
         self.files=ParsedFiles()
@@ -111,6 +212,107 @@ class Provider(LocalProvider):
         self.cli=Path(cli or DEFAULT_CLI).expanduser()
         self.cli_files=ParsedFiles()
         self.cli_titles=Titles(self.cli/'conversation_summaries.db')
+        self.database=Path(database).expanduser() if database else None
+        self.quota_fetcher=DEFAULT_QUOTA_FETCHER if quota_fetcher is _UNSET else quota_fetcher
+        self._quota_memory={}
+        self._quota_thread=None
+        self.quota_refreshing=False
+        self._quota_last_error=None
+        self._quota_last_fetched=0
+        if self.database:
+            self.database.parent.mkdir(parents=True,exist_ok=True)
+            with sqlite3.connect(self.database,timeout=10) as db:
+                db.execute('CREATE TABLE IF NOT EXISTS antigravity_quota_snapshots(snapshot_id TEXT PRIMARY KEY,timestamp_ms INTEGER NOT NULL,data TEXT NOT NULL)')
+
+    def _load_quota(self):
+        if not self.database:return list(self._quota_memory.values())
+        try:
+            with sqlite3.connect(self.database,timeout=10) as db:
+                return [json.loads(raw) for (raw,) in db.execute('SELECT data FROM antigravity_quota_snapshots ORDER BY timestamp_ms, snapshot_id')]
+        except (sqlite3.Error,ValueError):return list(self._quota_memory.values())
+
+    def _save_quota(self, rows):
+        for row in rows:self._quota_memory[row['snapshot_id']]=row
+        if not self.database or not rows:return
+        try:
+            with sqlite3.connect(self.database,timeout=10) as db:
+                db.executemany('INSERT OR IGNORE INTO antigravity_quota_snapshots(snapshot_id,timestamp_ms,data) VALUES(?,?,?)',
+                               [(row['snapshot_id'],row['timestamp_ms'],json.dumps(row,ensure_ascii=False)) for row in rows])
+        except sqlite3.Error:pass
+
+    def _apply_quota(self, rows, fetched_count=0, error=None):
+        quota_rows,quota_conflicts=deduplicate_quota(rows) if rows else ([],0)
+        with self.lock:
+            self.quota_rows=quota_rows
+            self._quota_last_error=error
+            self._quota_last_fetched=fetched_count
+            self.quota_refreshing=False
+            if self.status:
+                from .local import generation_of
+                self.generation=generation_of(self.key,self.rows,self.quota_rows)
+                scan=dict(self.status.get('scan') or {})
+                if fetched_count:scan['quota_live_fetched']=fetched_count
+                else:scan.pop('quota_live_fetched',None)
+                if error:scan['quota_fetch_error']=error
+                else:scan.pop('quota_fetch_error',None)
+                self.status={**self.status,'generation':self.generation,'updated_at':datetime.now(UTC).isoformat(),
+                             'quota_record_count':len(self.quota_rows),
+                             'quota_first':self.quota_rows[0]['timestamp'] if self.quota_rows else None,
+                             'quota_latest':self.quota_rows[-1]['timestamp'] if self.quota_rows else None,
+                             'quota_conflicts':quota_conflicts,'quota_refreshing':False,'scan':scan}
+
+    def start_quota_refresh(self):
+        """Kick off a coalesced background fetch so disk sync returns immediately."""
+        if not callable(self.quota_fetcher):return False
+        with self.lock:
+            if self._quota_thread and self._quota_thread.is_alive():
+                self.quota_refreshing=True
+                return True
+            self.quota_refreshing=True
+            fetcher=self.quota_fetcher
+            def worker():
+                fetched=[];error=None
+                try:fetched=fetcher() or []
+                except Exception as exc:error=str(exc)[:160]
+                if fetched:self._save_quota(fetched)
+                stored=self._load_quota()
+                self._apply_quota(stored,fetched_count=len(fetched),error=error)
+            self._quota_thread=threading.Thread(target=worker,name='antigravity-quota-sync',daemon=True)
+            self._quota_thread.start()
+            return True
+
+    def scan_quota(self, stats, wait_quota=True):
+        stored=self._load_quota()
+        if not callable(self.quota_fetcher):return stored
+        if not wait_quota:
+            self.start_quota_refresh()
+            if self._quota_last_error:stats['quota_fetch_error']=self._quota_last_error
+            if self._quota_last_fetched:stats['quota_live_fetched']=self._quota_last_fetched
+            return stored
+        try:
+            fetched=self.quota_fetcher()
+            if fetched:
+                self._save_quota(fetched)
+                stored=self._load_quota()
+                self._quota_last_error=None
+                self._quota_last_fetched=len(fetched)
+                stats['quota_live_fetched']=len(fetched)
+        except Exception as exc:
+            error=str(exc)[:160]
+            self._quota_last_error=error
+            stats['quota_fetch_error']=error
+        return stored
+
+    def refresh(self, wait_quota=True):
+        if wait_quota:
+            return super().refresh()
+        with self.lock:
+            self._wait_quota=False
+            try:status=super().refresh()
+            finally:self._wait_quota=True
+            status['quota_refreshing']=self.quota_refreshing
+            self.status['quota_refreshing']=self.quota_refreshing
+            return status
 
     def _name(self,ledger,names):
         """The name of one task: the name given to its conversation, or its parent's

@@ -19,6 +19,8 @@ export function windowLabel(minutes) {
 // logs carry no account identity, so accounts on one plan share a line. A window whose
 // records never state a plan is left unnamed; its length is not read as a plan.
 const PLAN_NAMES = { free: "Free", plus: "Plus", pro: "Pro", go: "Go", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu" };
+const PLAN_ORDER = { "Gemini Models": 0, "Claude and GPT models": 1 };
+const planOrder = plan => Object.hasOwn(PLAN_ORDER, plan) ? PLAN_ORDER[plan] : 99;
 export const planLabel = plan => PLAN_NAMES[plan] || plan || "未注明套餐";
 export const quotaLatest = window => window.points.at(-1) || window.context_before;
 
@@ -45,6 +47,46 @@ export function resetRelativeText(resetsAt, now = Date.now()) {
   const days = Math.floor(hours / 24), remHours = hours % 24;
   return days <= 3 && remHours >= 2 ? `约 ${days} 天 ${remHours} 小时后` : `约 ${days} 天后`;
 }
+
+// Live reset status for one observed quota snapshot against the current clock.
+// Never invents a new observed percentage; distinguishes a passed reset deadline
+// ("expected_reset") from an active countdown ("imminent" / "counting").
+export function quotaResetState(point, now = Date.now()) {
+  if (!point?.resets_at) return { phase: "none", text: "", expectedReset: false, msLeft: null };
+  const target = Date.parse(point.resets_at);
+  if (!Number.isFinite(target)) return { phase: "none", text: "", expectedReset: false, msLeft: null };
+  const msLeft = target - now;
+  const consumedBeforeReset = Number(point.remaining_percent) < 100 && (!Number.isFinite(point.timestamp_ms) || point.timestamp_ms < target);
+  if (msLeft <= 0) {
+    if (consumedBeforeReset) return { phase: "expected_reset", text: "预计已重置", expectedReset: true, msLeft };
+    return { phase: "past", text: "已过预计时间", expectedReset: false, msLeft };
+  }
+  if (msLeft <= 60_000) {
+    const secs = Math.max(1, Math.ceil(msLeft / 1000));
+    return { phase: "imminent", text: `${secs} 秒后重置`, expectedReset: false, msLeft };
+  }
+  if (msLeft <= 5 * 60_000) {
+    const totalSecs = Math.ceil(msLeft / 1000);
+    const mins = Math.floor(totalSecs / 60), secs = totalSecs % 60;
+    return { phase: "imminent", text: secs ? `${mins} 分 ${secs} 秒后重置` : `${mins} 分钟后重置`, expectedReset: false, msLeft };
+  }
+  return { phase: "counting", text: resetRelativeText(point.resets_at, now), expectedReset: false, msLeft };
+}
+
+// Choose a low-overhead tick interval: 1s near reset, 15s within a day, 60s otherwise.
+export function nextResetTickMs(points, now = Date.now()) {
+  let minPositive = Infinity;
+  for (const point of points || []) {
+    if (!point?.resets_at) continue;
+    const target = Date.parse(point.resets_at);
+    if (!Number.isFinite(target)) continue;
+    const left = target - now;
+    if (left > 0 && left < minPositive) minPositive = left;
+  }
+  if (minPositive <= 2 * 60_000) return 1000;
+  if (minPositive <= 24 * 3600_000) return 15_000;
+  return 60_000;
+}
 // The summary's lines: one group per plan, the plan seen most recently first. A plan
 // shows the windows with a record in the selected range, the one seen most recently
 // first. A plan without any shows the one window it was last seen in, so a plan not
@@ -62,9 +104,9 @@ export function quotaAccounts(windows) {
   const seen = window => quotaLatest(window).timestamp_ms;
   return [...groups.values()].map(group => ({ plan: group.plan,
     windows: (group.inRange.length ? group.inRange : [group.latest]).slice()
-      // A window seen more recently comes first; of two seen together, the shorter one.
-      .sort((a, b) => seen(b) - seen(a) || a.window_minutes - b.window_minutes || (a.slot === "secondary") - (b.slot === "secondary")) }))
-    .sort((a, b) => seen(b.windows[0]) - seen(a.windows[0]) || (a.plan === "") - (b.plan === ""));
+      // A window seen more recently comes first; of two seen together, the longer (primary) window leads and 5h follows below.
+      .sort((a, b) => seen(b) - seen(a) || b.window_minutes - a.window_minutes || (a.slot === "secondary") - (b.slot === "secondary")) }))
+    .sort((a, b) => seen(b.windows[0]) - seen(a.windows[0]) || (a.plan === "") - (b.plan === "") || planOrder(a.plan) - planOrder(b.plan));
 }
 // The charts under the summary follow its order, so each is below the line it
 // belongs to. A window the summary leaves out, because its plan has a record in

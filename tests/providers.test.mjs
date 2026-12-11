@@ -17,9 +17,9 @@ test('each platform names its own queries, noun and copy', () => {
     if (provider.key !== 'codex') for (const field of ['fileWord', 'recordWord', 'detailWord', 'searchPlaceholder']) assert.equal(typeof provider[field], 'string', field);
   }
   assert.equal(isProvider('cursor'), false);
-  // Only Codex has pre-response history and quota snapshots behind it.
+  // Only Codex has pre-response history; Codex and Anti Gravity declare quota snapshots.
   assert.deepEqual(PROVIDERS.filter(provider => provider.legacyQuery).map(provider => provider.key), ['codex']);
-  assert.deepEqual(PROVIDERS.filter(provider => provider.quotaQuery).map(provider => provider.key), ['codex']);
+  assert.deepEqual(PROVIDERS.filter(provider => provider.quotaQuery).map(provider => provider.key), ['codex', 'antigravity']);
 });
 
 test('a new view starts on the last seven days with the last used settings', () => {
@@ -114,8 +114,8 @@ test('coverage notes report what each source actually read', () => {
   for (const part of ['读取 21 个会话记录文件，索引 735 条唯一响应。', '逐响应明细起于 Dx', '2 个会话没有标题记录', '3 个文件无法读取', 'T u', '记录不含账户额度快照']) assert.ok(claudeNotes.includes(part), part);
   for (const absent of ['额度快照起于', '跳过异常', '旧日志', '聊天索引']) assert.ok(!claudeNotes.includes(absent), absent);
 
-  const ledgerNotes = coverageNotes({ provider:antigravity, format, index:{ file_count:39, record_count:2221, scan:{ partial_records:1, cli_records:87, cli_tasks:5 }, updated_at:'u' }, caveats:[] }).join('\n');
-  for (const part of ['39 个用量文件，索引 2221 条记录。', '逐条记录起于 none', '1 条被台账标记为不完整（partial）的记录。']) assert.ok(ledgerNotes.includes(part), part);
+  const ledgerNotes = coverageNotes({ provider:antigravity, format, index:{ file_count:39, record_count:2221, quota_record_count:4, quota_first:'q1', scan:{ partial_records:1, cli_records:87, cli_tasks:5 }, updated_at:'u' }, caveats:[] }).join('\n');
+  for (const part of ['39 个用量文件，索引 2221 条记录。', '逐条记录起于 none', '1 条被台账标记为不完整（partial）的记录。', '账户额度快照 4 条（起于 Dq1']) assert.ok(ledgerNotes.includes(part), part);
   // The CLI keeps no ledger; the note says how much of the total was read from its conversations.
   assert.ok(ledgerNotes.includes('其中 87 条记录来自 Anti Gravity CLI 的 5 个任务。'));
   // What a partial record means is the source's own caveat, not repeated here.

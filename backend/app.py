@@ -70,7 +70,7 @@ def local_source(key,status):
                        '时间取记录自带的时间戳（台账为 timeBasis=planner-created，CLI 为该回复的 created_at，精确到秒）；记录不含响应完成的时刻，也不提供推理 Token 明细。',
                        '每个台账记录文件和每个 CLI 对话是一个任务；任务名取自各自的对话列表，列表里没有的以任务编号显示。台账不含系统自己的调用（如检查点），CLI 的同类记录同样不计。',
                        '被标记为不完整（partial）的记录照常计入，缺失的分项按 0 计，这些记录的用量可能偏低。',
-                       '台账不含账户额度快照，不从 Token 用量换算额度。'],
+                       '台账不含账户额度历史；账户额度由本机 agy usage --json 在同步时实时拉取并保存于本地索引，不从 Token 用量换算额度。'],
             'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读扫描 Antigravity Pulse 的 usage-v1 台账，每个记录文件视为一个任务，不含同步状态文件；任务名取自 Anti Gravity 的对话列表，只读对话 ID、名字和父对话 ID。另读 Anti Gravity CLI 每个对话的 transcript.jsonl 及其分段副本，只取模型回复的时间、三个 Token 数字和模型 ID，对话正文不读入。'},
                             {'kind':'method','title':'时间与分组','detail':BUCKETING}]}
 
@@ -115,6 +115,17 @@ def export_snapshot(registry, write=False):
         if key in provider_snapshots:
             snapshot=provider_snapshots[key]
             data['queries'][key+'_usage']={'rows':snapshot['rows'],'source':local_source(key,snapshot['status'])}
+            if key=='antigravity':
+                stamp=snapshot['status']['updated_at']
+                data['queries']['antigravity_quota']={'rows':snapshot.get('quota_rows',[]),'source':{
+                    'label':'本机 Anti Gravity 账户额度快照','files':[{'label':'agy usage --json → var/usage.sqlite'}],'executedAt':stamp,
+                    'metricDefinitions':[
+                        {'label':'剩余额度','definition':'来自本机 agy usage --json 返回的各模型组 5 小时与周窗口剩余比例（四舍五入到整数百分比）。不是 Token 的换算结果。'},
+                        {'label':'额度恢复','definition':'相邻观测已用比例下降至少 10 个百分点，或下降至少 5 个百分点并恢复满额；标记观测区间，不声称重置原因。'}],
+                    'caveats':['仅在启动或点击“立即同步”时调用本机 agy usage --json 拉取一次实时快照并追加保存在本地索引，同步间隔期间不推算中间百分比。',
+                               '按模型组（如 Gemini Models、Claude and GPT models）分组；不返回套餐名、账号身份或付费 AI Credits 数值余额。',
+                               '不上传日志、不调用模型推理接口；断网或 agy 未登录时保留此前已保存的本地快照。'],
+                    'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读调用本机 agy usage --json，仅保存模型组、窗口、剩余百分比、预计重置时间与采样时刻到 var/usage.sqlite，不保存认证信息。'}]}}
     # One identity for every source: the page re-reads all rows when any of them changes.
     identity=getattr(registry,'generation',status['generation'])
     index_status=getattr(registry,'status',status)
@@ -161,11 +172,20 @@ class LogSync:
         self.stop_event=threading.Event();self.thread=None;self.refreshing=False
         self.error=None;self.failures={};self.checked_at=None;self.cached_generation=None;self.cached_snapshot=None
 
+    def refresh_quota(self, provider='antigravity'):
+        """Trigger a lightweight non-blocking live quota refresh without scanning logs."""
+        target=self.engine.engine(provider) if hasattr(self.engine,'engine') else self.engine
+        starter=getattr(target,'start_quota_refresh',None)
+        if callable(starter):starter()
+        return self.status()
+
     def scan(self):
         with self.lock:
             self.refreshing=True
             try:
-                self.engine.refresh();self.error=None;self.failures={}
+                if hasattr(self.engine,'engines'):self.engine.refresh(wait_quota=False)
+                else:self.engine.refresh()
+                self.error=None;self.failures={}
             except Exception as exc:
                 self.error=str(exc);self.failures=dict(getattr(exc,'failures',None) or {})
             finally:
@@ -174,8 +194,9 @@ class LogSync:
 
     def status(self):
         with self.engine.lock:
+            quota_busy=bool(getattr(self.engine,'quota_refreshing',False))
             # ``refresh_failures`` names the sources the last scan could not read.
-            return {**self.engine.status,'refreshing':self.refreshing,'refresh_error':self.error,'refresh_failures':dict(self.failures),
+            return {**self.engine.status,'refreshing':self.refreshing,'quota_refreshing':quota_busy,'refresh_error':self.error,'refresh_failures':dict(self.failures),
                     'checked_at':self.checked_at,'auto_sync':bool(self.thread and self.thread.is_alive()),'poll_interval':self.interval}
 
     def snapshot(self):
@@ -250,6 +271,10 @@ class Handler(SimpleHTTPRequestHandler):
             elif path=='/api/v1/index/refresh':
                 result=self.server.sync.scan()
                 self.send_json(result,503 if result['refresh_error'] else 200)
+            elif path=='/api/v1/quota/refresh':
+                provider=body.get('provider','antigravity')
+                if not isinstance(provider,str):raise QueryError('无效的平台名称')
+                self.send_json(self.server.sync.refresh_quota(provider))
             else:self.send_json({'error':'接口不存在'},404)
         except (ValueError,KeyError,TypeError) as exc:
             self.send_json({'error':str(exc)},409 if '重新载入' in str(exc) else 400)
@@ -266,7 +291,7 @@ def main():
         except OSError:
             print(f'端口 {args.port} 已被使用。如果本程序已经启动，请打开 http://127.0.0.1:{args.port}，或使用 --port 选择其他端口。',flush=True)
             return
-    statuses=engine.refresh()
+    statuses=engine.refresh(wait_quota=args.prepare_only)
     print('已索引 '+'；'.join(f'{PROVIDER_LABELS[name]} {status["record_count"]} 条响应' for name,status in statuses.items())+'。',flush=True)
     if args.prepare_only:
         (PROJECT/'var/reviewed.json').write_text(json.dumps(export_snapshot(engine,write=True),ensure_ascii=False));return

@@ -8,11 +8,11 @@ web
 
 ## Users
 
-Sir, inspecting real local AI coding agent token usage and Codex account quota history on macOS through a private local browser console.
+Sir, inspecting real local AI coding agent token usage and Codex / Anti Gravity account quota history on macOS through a private local browser console.
 
 ## Product Purpose
 
-A private local browser tool to explore real token usage from local Codex, Claude Code, and Anti Gravity logs alongside observed Codex account quota snapshots—giving accurate minute-level visibility across time ranges, sessions/tasks, models, token composition, and reasoning effort without leaving the machine.
+A private local browser tool to explore real token usage from local Codex, Claude Code, and Anti Gravity logs alongside observed Codex and Anti Gravity account quota snapshots—giving accurate minute-level visibility across time ranges, sessions/tasks, models, token composition, and reasoning effort without leaving the machine.
 
 ## Positioning
 
@@ -27,7 +27,7 @@ A strictly read-only, loopback-only measurement console built directly on local 
 ## Capabilities and Constraints
 
 - **Core workflows:** minute-precise date ranges with explicit IANA timezone interpretation (fixed vs. live ranges, quick presets, equal-span stepping, and direct endpoint editing), linked multi-session/task filtering, natural 1h/6h/12h/day bins, shared zoom range, all-model total chart, cross-agent and per-agent rankings, per-model charts with token composition and reasoning-effort coloring, CSV export, and source evidence inspection.
-- **Account quota:** Codex quota snapshots share the selected timeline, timezone, and zoom independently of session filters, summarizing latest observed remaining percentages by `plan_type` and folding per-window snapshot plots and recovery intervals beneath the summary.
+- **Account quota:** Codex quota snapshots (from local logs, grouped by `plan_type`) and Anti Gravity quota snapshots (fetched asynchronously on startup, manual sync, and reset-time expiry via local `agy usage --json` and persisted in `var/usage.sqlite`, grouped by model group) share the selected timeline, timezone, and zoom independently of session/task filters, showing live local-clock reset countdowns (for ranges reaching now) and folding per-window snapshot plots and recovery intervals beneath the summary.
 - **Privacy & safety constraints:** no network uploads, no model API calls, no mutations to original logs; local data outputs (`var/`, `web/src/data.json`, `web/dist/`) remain excluded from version control.
 - **Engineering boundary:** ordinary UI changes stay within `web/src/content/` and `web/src/theme.css`, leaving the verified protected Data-app runtime intact.
 - **Environment status:** verified on macOS; Windows support is not yet adapted or tested.
@@ -42,7 +42,7 @@ A strictly read-only, loopback-only measurement console built directly on local 
 - **Local log sources:** Codex (`~/.codex/sessions` and `~/.codex/archived_sessions`, `.jsonl` / `.jsonl.zst`), Claude Code (`~/.claude/projects/**/*.jsonl`), and Anti Gravity (Antigravity Pulse `usage-v1` ledgers and Anti Gravity CLI `transcript.jsonl`).
 - **Explicit absences future work must not fabricate:**
   - Missing or deleted local logs are never zero-filled and do not imply zero account usage.
-  - Claude Code and Anti Gravity local records contain no account quota snapshots; never convert token counts into quota percentages.
+  - Claude Code local records contain no account quota snapshots; Anti Gravity quota snapshots come from `agy usage --json` (per-model-group 5h/weekly percentages and reset times only, with no AI Credits numeric balance or tier name). Never convert token counts into quota percentages.
   - Codex quota logs record `plan_type` without reliable account identity; multiple accounts on one plan share a summary row, and recovery intervals never claim server reset causes.
   - Legacy cumulative-only Codex logs retain observed intervals without inventing model names, reasoning effort, compaction classification, or response counts.
 

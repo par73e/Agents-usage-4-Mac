@@ -25,20 +25,26 @@ async function jsonRequest(path, options = {}, settle = false) {
 // generation changes; the chart and source inspector then see the same data.
 export function useLiveUsage(initialSnapshot, enabled) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const [state, setState] = useState({ connected: false, busy: false, error: "", failures: {}, checkedAt: null });
+  const [state, setState] = useState({ connected: false, busy: Boolean(enabled), quotaRefreshing: false, error: "", failures: {}, checkedAt: null });
   // The newest snapshot this hook holds. It answers a caller that needs to know,
   // once a sync is over, whether the rows it asked with are still the current ones.
   const latest = useRef(initialSnapshot);
   const currentGeneration = useRef(null), pending = useRef(null), mounted = useRef(false);
+  const pollTimer = useRef(0), pollAttempts = useRef(0);
+  const clearPoll = useCallback(() => {
+    if (pollTimer.current) { clearTimeout(pollTimer.current); pollTimer.current = 0; }
+    pollAttempts.current = 0;
+  }, []);
   // Resolves with the newest snapshot once this sync, and any earlier one, is over.
   const synchronize = useCallback(async (force = false) => {
     if (!enabled) return;
+    if (force) clearPoll();
     if (pending.current) {
       await pending.current;
       if (!force) return latest.current;
     }
     const request = (async () => {
-      if (mounted.current && force) setState(s => ({ ...s, busy: true }));
+      if (mounted.current && (force || !currentGeneration.current)) setState(s => ({ ...s, busy: true }));
       try {
         const status = await jsonRequest(force ? "/api/v1/index/refresh" : "/api/v1/status",
           force ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" } : {}, force);
@@ -58,26 +64,57 @@ export function useLiveUsage(initialSnapshot, enabled) {
         }
         if (status.refresh_error)
           throw Object.assign(new Error(status.refresh_error), { failures: status.refresh_failures || {} });
-        if (mounted.current) setState({ connected: true, busy: false, error: "", failures: {}, checkedAt: status.checked_at, interval: status.poll_interval });
+        const quotaBusy = Boolean(status.quota_refreshing);
+        if (mounted.current) {
+          setState({ connected: true, busy: quotaBusy, quotaRefreshing: quotaBusy, error: "", failures: {}, checkedAt: status.checked_at, interval: status.poll_interval });
+          if (quotaBusy && pollAttempts.current < 30) {
+            pollAttempts.current += 1;
+            pollTimer.current = setTimeout(() => { pollTimer.current = 0; void synchronize(false); }, 650);
+          } else {
+            clearPoll();
+          }
+        }
       } catch (error) {
-        if (mounted.current) setState(s => ({ ...s, connected: false, busy: false, failures: error.failures || {},
+        clearPoll();
+        if (mounted.current) setState(s => ({ ...s, connected: false, busy: false, quotaRefreshing: false, failures: error.failures || {},
           error: error.name === "AbortError" ? "本机服务响应超时" : error.message }));
       }
       return latest.current;
     })();
     pending.current = request;
     try { return await request; } finally { if (pending.current === request) pending.current = null; }
-  }, [enabled, initialSnapshot.id]);
+  }, [enabled, initialSnapshot.id, clearPoll]);
 
   useEffect(() => {
     if (!enabled) return;
     mounted.current = true;
     void synchronize();
-    return () => { mounted.current = false; };
-  }, [enabled, synchronize]);
+    return () => { mounted.current = false; clearPoll(); };
+  }, [enabled, synchronize, clearPoll]);
 
   const refresh = useCallback(() => synchronize(true), [synchronize]);
   const reconcile = useCallback(() => synchronize(false), [synchronize]);
-  const control = useMemo(() => enabled ? { ...state, refresh, reconcile } : undefined, [enabled, state, refresh, reconcile]);
+  const refreshQuota = useCallback(async (provider = "antigravity") => {
+    if (!enabled) return;
+    clearPoll();
+    if (mounted.current) setState(s => ({ ...s, busy: true, quotaRefreshing: true }));
+    try {
+      const status = await jsonRequest("/api/v1/quota/refresh", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }),
+      });
+      if (!mounted.current) return;
+      const quotaBusy = Boolean(status.quota_refreshing);
+      setState(s => ({ ...s, connected: true, busy: quotaBusy, quotaRefreshing: quotaBusy, error: "" }));
+      if (quotaBusy) {
+        pollAttempts.current = 1;
+        pollTimer.current = setTimeout(() => { pollTimer.current = 0; void synchronize(false); }, 650);
+      } else {
+        void synchronize(false);
+      }
+    } catch {
+      if (mounted.current) setState(s => ({ ...s, busy: false, quotaRefreshing: false }));
+    }
+  }, [enabled, clearPoll, synchronize]);
+  const control = useMemo(() => enabled ? { ...state, refresh, reconcile, refreshQuota } : undefined, [enabled, state, refresh, reconcile, refreshQuota]);
   return { snapshot, control };
 }
