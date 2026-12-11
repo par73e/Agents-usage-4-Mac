@@ -1,17 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { Button, SegmentedControl, Switch } from "../../data-app-public.jsx";
 import { PROVIDERS } from "./providers.js";
-import { rankModels } from "./models.js";
+import { rankModels, foldedRows } from "./models.js";
 import { agentGradient } from "./agent-colors.js";
 import { short, exact, percent, wallText } from "./format.js";
 import { zoneLabel } from "./date-range.js";
 import { downloadCsv } from "./csv.js";
 
-const SHOWN = 12;
+const SHOWN = 3;
 
 // Models from largest to smallest: those of the agent on screen, or of every
-// agent together. A row of the list is one model. When agents are combined, its
-// bar is split by agent, each in its own colour, and a bar of every agent's
+// agent together. A row of the list is one model. The list opens with its first
+// SHOWN rows; the rest wait behind "展开其余 N 条". When agents are combined,
+// its bar is split by agent, each in its own colour, and a bar of every agent's
 // share of the range stands above the list.
 export function ModelRanking({ state, provider, applied, merge, onMergeChange }) {
   const [scope, setScope] = useState(() => { try { return localStorage.getItem("codex-usage:rank-scope:" + provider.key) === "all" ? "all" : "current"; } catch { return "current"; } });
@@ -26,7 +27,7 @@ export function ModelRanking({ state, provider, applied, merge, onMergeChange })
   const waiting = agents.some(agent => !entryOf(agent) || entryOf(agent).status === "loading");
   const failed = agents.filter(agent => entryOf(agent)?.status === "error");
   const countWord = scope === "all" ? "条记录" : provider.unit;
-  const shown = all ? rows : rows.slice(0, SHOWN);
+  const shown = all ? rows : foldedRows(rows, SHOWN);
   const totals = Object.fromEntries(agents.map(agent => [agent.key, (entryOf(agent)?.models || []).reduce((sum, model) => sum + model.tokens, 0)]));
   const agentWhole = Object.values(totals).reduce((sum, value) => sum + value, 0);
   const exportCsv = () => downloadCsv("模型用量排名", ["排名", "模型", ...agents.map(agent => `${agent.label} Token`), "合计 Token", "占比 %"],
@@ -55,7 +56,7 @@ export function ModelRanking({ state, provider, applied, merge, onMergeChange })
         <span className="usage-rank-share">{percent(row.tokens, whole) ?? "0.0"}%</span>
         <span className="usage-rank-count">{exact(row.count)} {countWord}</span>
       </li>)}</ol>
-      {rows.length > SHOWN && <Button className="usage-rank-more" onClick={() => setAll(value => !value)}>{all ? `只看前 ${SHOWN} 个` : `显示全部 ${rows.length} 个模型`}</Button>}
+      {rows.length > SHOWN && <Button className="usage-rank-more" onClick={() => setAll(value => !value)} aria-expanded={all}>{all ? "收起" : `展开其余 ${rows.length - shown.length} 条`}</Button>}
       {failed.length > 0 && <p className="usage-rank-note">未能读到 {failed.map(agent => agent.label).join("、")} 的用量，排名暂不含它们。点“立即同步”后再试。</p>}
     </>}
   </section>;

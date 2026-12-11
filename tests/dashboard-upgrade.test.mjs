@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 const {getTickValuesFixedDomain} = createRequire(import.meta.url)('../web/node_modules/recharts/lib/util/scale/getNiceTickValues.js');
 // The page's own formatter for the labels of a value axis.
 import {numericAxisFormatter} from '../web/src/charting/chart-theme.js';
-import {splitModelName, modelKey, modelTitle, modelId, groupModels, rankModels} from '../web/src/content/dashboard/models.js';
+import {splitModelName, modelKey, modelTitle, modelId, groupModels, rankModels, foldedRows} from '../web/src/content/dashboard/models.js';
 import {previousRange, changePercent, quietRange, zoneMinute} from '../web/src/content/dashboard/range-compare.js';
 import {timeTicks, zonedTime, roundUp, axisName} from '../web/src/content/dashboard/time-ticks.js';
 
@@ -118,6 +118,19 @@ test('the ranking puts one model on one row, split by agent, largest first',()=>
   // Unmerged, each way of writing is a row of its own, and only agents that used it appear.
   const separate=rankModels([{agent:'codex',models:[model('gpt-6.2-sol',100,3),model('imported-2/gpt-6.2-sol',50,2)]}],false);
   assert.deepEqual(separate.map(row=>[row.title,row.by]),[['gpt-6.2-sol',{codex:100}],['imported-2/gpt-6.2-sol',{codex:50}]]);
+});
+
+test('a folded ranking lists its first rows and keeps a chosen row beside them',()=>{
+  const rows=['a','b','c','d','e'].map(id=>({id}));
+  // Without a choice only the first rows are listed, in their order.
+  assert.deepEqual(foldedRows(rows,3),[{id:'a'},{id:'b'},{id:'c'}]);
+  // A row among the first is not listed twice.
+  assert.deepEqual(foldedRows(rows,3,row=>row.id==='b'),[{id:'a'},{id:'b'},{id:'c'}]);
+  // A row chosen from further down stays listed after the first ones.
+  assert.deepEqual(foldedRows(rows,3,row=>row.id==='e'),[{id:'a'},{id:'b'},{id:'c'},{id:'e'}]);
+  // A choice that is not on the list changes nothing, and a short list stays whole.
+  assert.deepEqual(foldedRows(rows,3,()=>false),[{id:'a'},{id:'b'},{id:'c'}]);
+  assert.deepEqual(foldedRows(rows.slice(0,2),3),[{id:'a'},{id:'b'}]);
 });
 
 test('the range before is as long as the selected one and ends where it starts',()=>{

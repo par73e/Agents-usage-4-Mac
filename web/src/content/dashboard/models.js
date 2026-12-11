@@ -72,3 +72,9 @@ export function rankModels(sources, merge = true) {
   }
   return [...rows.values()].map(row => ({ ...row, writings: [...row.writings] })).sort((a, b) => b.tokens - a.tokens);
 }
+
+// What a ranking lists while it is folded: its first ``count`` rows, and with
+// them every row ``keep`` accepts, so a row that was chosen stays in sight.
+export function foldedRows(rows, count, keep = null) {
+  return rows.filter((row, index) => index < count || Boolean(keep && keep(row)));
+}
