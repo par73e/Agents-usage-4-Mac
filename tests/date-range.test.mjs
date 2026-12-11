@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localMinute, presetRange, rangeError, rememberRange, restoreHistory, validMinute, moveEndpointDay } from '../web/src/content/dashboard/date-range.js';
+import { localMinute, presetRange, rangeError, rememberRange, restoreHistory, validMinute, moveEndpointDay, shiftRange } from '../web/src/content/dashboard/date-range.js';
 
 const now = Date.parse('2026-10-26T02:36:40Z');
 const fixed = { start:'2026-10-23T01:37', end:'2026-10-26T12:04', timezone:'Asia/Shanghai' };
@@ -63,4 +63,12 @@ test('endpoints cannot cross or land on invalid dates', () => {
 });
 test('same-day endpoints remain independently movable when times are ordered', () => {
   assert.deepEqual(moveEndpointDay([fixed.start,fixed.end],1,'2026-10-23'),[fixed.start,'2026-10-23T12:04']);
+});
+test('stepping a range backward and forward preserves wall-clock span and clamps at now', () => {
+  const day = { start:'2026-10-24T00:00', end:'2026-10-25T00:00', timezone:'Asia/Shanghai' };
+  assert.deepEqual(shiftRange(day, -1, null, now), { start:'2026-10-23T00:00', end:'2026-10-24T00:00', timezone:'Asia/Shanghai' });
+  assert.deepEqual(shiftRange(day, 1, null, now), { start:'2026-10-25T00:00', end:'2026-10-26T00:00', timezone:'Asia/Shanghai' });
+  const today = presetRange('today', 'Asia/Shanghai', now);
+  assert.deepEqual(shiftRange(today, -1, 'today', now), presetRange('yesterday', 'Asia/Shanghai', now));
+  assert.equal(shiftRange(today, 1, 'today', now), null);
 });

@@ -65,3 +65,29 @@ export function moveEndpointDay(range, index, day) {
   if (!validMinute(next[index]) || next[0] >= next[1]) return null;
   return next;
 }
+
+const wallMs = value => Date.parse(value + ":00Z");
+const formatWall = ms => new Date(ms).toISOString().slice(0, 16);
+
+// Step a range backward (-1) or forward (+1) by its own wall-clock span.
+// Stepping back from "today" moves cleanly to "yesterday"; stepping forward
+// clamps to the exclusive current minute and returns null when already at now.
+export function shiftRange(range, direction, relativeKey = null, now = Date.now()) {
+  if (![1, -1].includes(direction) || rangeError(range)) return null;
+  if (relativeKey === "today" && direction < 0) return presetRange("yesterday", range.timezone, now);
+  const start = wallMs(range.start), end = wallMs(range.end), span = end - start;
+  if (!(span > 0)) return null;
+  if (direction < 0) {
+    const nextStart = formatWall(start - span);
+    if (!validMinute(nextStart)) return null;
+    return { start: nextStart, end: range.start, timezone: range.timezone };
+  }
+  const ceiling = localMinute(new Date(Math.floor(now / 60000) * 60000 + 60000), range.timezone);
+  const ceilMs = wallMs(ceiling);
+  if (end >= ceilMs) return null;
+  const nextEnd = Math.min(end + span, ceilMs);
+  const nextStart = nextEnd - span;
+  const startText = formatWall(nextStart), endText = formatWall(nextEnd);
+  if (!validMinute(startText) || !validMinute(endText) || endText <= startText) return null;
+  return { start: startText, end: endText, timezone: range.timezone };
+}

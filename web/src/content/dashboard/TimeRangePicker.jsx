@@ -4,7 +4,7 @@ import zhCN from "antd/es/locale/zh_CN";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import "dayjs/locale/zh-cn";
-import { RANGE_PRESETS, displayMinute, localMinute, presetRange, rangeError, rememberRange, restoreHistory, zoneLabel } from "./date-range.js";
+import { RANGE_PRESETS, displayMinute, localMinute, presetRange, rangeError, rememberRange, restoreHistory, shiftRange, zoneLabel } from "./date-range.js";
 import { SegmentedControl } from "../../data-app-public.jsx";
 import "./time-range.css";
 import { useEndpointDrag } from "./use-endpoint-drag.js";
@@ -157,6 +157,22 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
   }
   // "昨天" is a fixed range: it keeps its own name and highlight without following now.
   function choosePreset(key) { commit(presetRange(key, value.timezone), key !== "yesterday", key); }
+  function stepRange(direction) {
+    const next = shiftRange(value, direction, relativeKey);
+    if (!next) return;
+    const nextKey = relativeKey === "today" && direction < 0 ? "yesterday" : null;
+    commit(next, false, nextKey);
+  }
+  const canStepForward = !followNow && Boolean(shiftRange(value, 1, relativeKey));
+  const QUICK_PRESETS = [
+    { key: "last6h", label: "6 小时" },
+    { key: "last24h", label: "24 小时" },
+    { key: "today", label: "今天" },
+    { key: "yesterday", label: "昨天" },
+    { key: "last7d", label: "7 天" },
+    { key: "last30d", label: "30 天" },
+  ];
+  const isQuickPreset = QUICK_PRESETS.some(item => item.key === relativeKey);
   function chooseRecent(item) {
     const next = item.relativeKey ? presetRange(item.relativeKey, item.timezone)
       : { ...item, end: item.followNow ? localMinute(new Date(Date.now() + 60000), item.timezone) : item.end };
@@ -194,8 +210,24 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
   }
 
   return <div className="usage-range-control" ref={root} data-endpoint-dragging={drag?.active || undefined}>
-    <div className="usage-range-heading"><span>时间范围</span><span className="usage-range-mode">{activeLabel}</span></div>
+    <div className="usage-range-heading">
+      <span className="usage-range-title">时间范围</span>
+      <div className="usage-range-quick" role="group" aria-label="常用时间范围">
+        {QUICK_PRESETS.map(preset => <button key={preset.key} type="button" className={relativeKey === preset.key ? "is-active" : ""}
+          aria-pressed={relativeKey === preset.key} onClick={() => choosePreset(preset.key)}>{preset.label}</button>)}
+      </div>
+      {!isQuickPreset && <span className="usage-range-mode">{activeLabel}</span>}
+      <span className="usage-range-bounds-hint" title="可直接输入或粘贴完整日期时间，也可点选日历">起点包含 · 终点不包含</span>
+    </div>
     <div className="usage-range-line" ref={line}>
+      <div className="usage-range-stepper" role="group" aria-label="按当前跨度翻页">
+        <button type="button" className="usage-range-step" aria-label="上一时段" title="向前移动一个同等长度的时段" onClick={() => stepRange(-1)}>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5" /></svg>
+        </button>
+        <button type="button" className="usage-range-step" aria-label="下一时段" title={canStepForward ? "向后移动一个同等长度的时段" : "已到当前最新时段"} disabled={!canStepForward} onClick={() => stepRange(1)}>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+        </button>
+      </div>
       <label className="usage-range-sr" htmlFor="usage-range-start">开始时间</label><label className="usage-range-sr" htmlFor="usage-range-end">结束时间</label>
       <ConfigProvider locale={locale} theme={antTheme}>
         <DatePicker.RangePicker ref={picker} className="usage-range-input"
@@ -253,7 +285,6 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
         commit(relativeKey ? presetRange(relativeKey, timezone) : { ...value, timezone }, followNow, relativeKey);
       }}>{TZ.map(zone => <option key={zone} value={zone}>{zone === "Asia/Shanghai" ? "北京时间 · UTC+8" : zone}</option>)}</select></label>
     </div>
-    <div className="usage-range-help"><span>可直接输入或粘贴完整日期时间，也可点选日历</span><span>起点包含 · 终点不包含</span></div>
     {error && <p className="usage-range-error" role="alert">{error}</p>}
   </div>;
 }

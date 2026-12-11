@@ -48,19 +48,19 @@
 
 /* Adaptive local usage palette. Native shell owns light/dark/system preference. */
 :root {
-  --background: light-dark(#f7f8fa, #161719);
-  --surface: light-dark(#ffffff, #202124);
-  --surface-raised: light-dark(#ffffff, #292a2e);
-  --control: light-dark(#ffffff, #28292d);
-  --control-hover: light-dark(#f0f3f7, #34353a);
-  --text: light-dark(#202631, #eff1f5);
-  --secondary: light-dark(#626e7f, #a7afbc);
-  --border: light-dark(#e8ebef, #34363c);
-  --border-strong: light-dark(#d7dce4, #43464e);
+  --background: light-dark(#f5f6f8, #161719);
+  --surface: light-dark(#ffffff, #1e2024);
+  --surface-raised: light-dark(#ffffff, #282a2f);
+  --control: light-dark(#ffffff, #26282d);
+  --control-hover: light-dark(#eef1f6, #32353c);
+  --text: light-dark(#1c222d, #eff1f5);
+  --secondary: light-dark(#5c6778, #9fa8b6);
+  --border: light-dark(#e2e6ed, #31343b);
+  --border-strong: light-dark(#cdd4df, #42464f);
   --accent: light-dark(#246fe6, #8dbbff);
-  --accent-foreground: light-dark(#ffffff, #172a48);
-  --data-card-background: light-dark(#ffffff, #292b2f);
-  --data-card-radius: 22px;
+  --accent-foreground: light-dark(#ffffff, #142540);
+  --data-card-background: light-dark(#ffffff, #24262b);
+  --data-card-radius: 16px;
   --card-shadow: none;
   --data-app-chrome-background: var(--background);
   --data-app-chrome-text: var(--text);

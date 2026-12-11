@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder} from '../web/src/content/dashboard/quota-view.js';
+import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText} from '../web/src/content/dashboard/quota-view.js';
 const bins = [{start_ms:100,end_ms:200},{start_ms:200,end_ms:500},{start_ms:500,end_ms:600}];
 const point=(time,remaining=50)=>({timestamp_ms:time,remaining_percent:remaining,snapshot_id:String(time)});
 test('exact snapshots share equal-width token bin edges, including partial bins',()=>{
@@ -113,4 +113,15 @@ test('the charts follow the summary, a window the summary leaves out closing the
   // A plan seen only before the range keeps its place, after the plans seen in it.
   const quiet=quotaChartOrder([window('codex:primary:10080','plus',10080,[],point(1000)),window('codex:primary:300','plus',300,[point(6000)]),window('codex:primary:43200','free',43200,[],point(900))]);
   assert.deepEqual(quiet.map(w=>w.key),['codex:primary:300','codex:primary:43200','codex:primary:10080']);
+});
+test('quota tone and reset relative text reflect recorded values without inventing reset causes',()=>{
+  assert.equal(quotaTone(0),'critical');assert.equal(quotaTone(5),'critical');
+  assert.equal(quotaTone(6),'low');assert.equal(quotaTone(20),'low');
+  assert.equal(quotaTone(21),'normal');assert.equal(quotaTone(100),'normal');
+  const base = Date.parse('2026-12-11T10:00:00Z');
+  assert.equal(resetRelativeText('2026-12-11T09:59:00Z', base),'已过预计时间');
+  assert.equal(resetRelativeText('2026-12-11T10:35:00Z', base),'约 35 分钟后');
+  assert.equal(resetRelativeText('2026-12-11T12:30:00Z', base),'约 2 小时 30 分后');
+  assert.equal(resetRelativeText('2026-12-14T10:00:00Z', base),'约 3 天后');
+  assert.equal(resetRelativeText(null, base),'');
 });

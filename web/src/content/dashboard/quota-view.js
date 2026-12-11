@@ -21,6 +21,30 @@ export function windowLabel(minutes) {
 const PLAN_NAMES = { free: "Free", plus: "Plus", pro: "Pro", go: "Go", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu" };
 export const planLabel = plan => PLAN_NAMES[plan] || plan || "未注明套餐";
 export const quotaLatest = window => window.points.at(-1) || window.context_before;
+
+// Visual severity for remaining quota percentages: critical (<= 5%), low (<= 20%), or normal.
+export function quotaTone(percent) {
+  const value = Number(percent);
+  if (!Number.isFinite(value)) return "normal";
+  if (value <= 5) return "critical";
+  if (value <= 20) return "low";
+  return "normal";
+}
+
+// Pure arithmetic offset from ``now`` to a recorded ``resets_at`` timestamp.
+// Never claims whether the server actually reset; only states clock distance.
+export function resetRelativeText(resetsAt, now = Date.now()) {
+  if (!resetsAt) return "";
+  const target = Date.parse(resetsAt);
+  if (!Number.isFinite(target)) return "";
+  const diffMinutes = Math.round((target - now) / 60000);
+  if (diffMinutes <= 0) return "已过预计时间";
+  if (diffMinutes < 60) return `约 ${diffMinutes} 分钟后`;
+  const hours = Math.floor(diffMinutes / 60), minutes = diffMinutes % 60;
+  if (hours < 24) return minutes >= 15 ? `约 ${hours} 小时 ${minutes} 分后` : `约 ${hours} 小时后`;
+  const days = Math.floor(hours / 24), remHours = hours % 24;
+  return days <= 3 && remHours >= 2 ? `约 ${days} 天 ${remHours} 小时后` : `约 ${days} 天后`;
+}
 // The summary's lines: one group per plan, the plan seen most recently first. A plan
 // shows the windows with a record in the selected range, the one seen most recently
 // first. A plan without any shows the one window it was last seen in, so a plan not

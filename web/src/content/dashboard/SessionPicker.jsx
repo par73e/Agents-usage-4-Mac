@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { searchableText, sessionMeta } from "./providers.js";
-
-const compact = value => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(value || 0);
+import { exact, short } from "./format.js";
 
 // Multi-select over the sessions, or tasks, that have usage in the applied range.
 export function SessionPicker({ options, selection, onChange, disabled, noun = "会话", placeholder = "搜索会话的名称或 ID", timezone = "Asia/Shanghai" }) {
@@ -62,19 +61,32 @@ export function SessionPicker({ options, selection, onChange, disabled, noun = "
   const lines = useMemo(() => new Map(options.map(option => [option.id, searchableText(option, timezone)])), [options, timezone]);
   const shown = options.filter(option => !term || lines.get(option.id)?.includes(term));
   const label = selection.mode === "all" ? `全部${noun}` : ids.size ? `已选 ${ids.size} 个${noun}` : `请选择${noun}`;
+  const isFiltered = selection.mode === "explicit";
+  const selectShown = () => onChange({ mode: "explicit", ids: shown.map(option => option.id) });
   return <div className="usage-session-picker" ref={root}>
-    <button className="usage-session-trigger" ref={trigger} type="button" disabled={disabled} aria-expanded={open} aria-controls="usage-session-options" aria-haspopup="dialog" onClick={() => open ? close() : setOpen(true)}>
+    <button className="usage-session-trigger" data-filtered={isFiltered || undefined} ref={trigger} type="button" disabled={disabled} aria-expanded={open} aria-controls="usage-session-options" aria-haspopup="dialog" onClick={() => open ? close() : setOpen(true)}>
       <span>{noun}</span><strong>{label}</strong><span className="usage-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg></span>
     </button>
     {open && <div className="usage-session-popover" id="usage-session-options" role="dialog" aria-label={`选择当前时间内的${noun}`} ref={panel}>
-      <div className="usage-session-search"><input ref={searchBox} placeholder={placeholder} aria-label={`搜索${noun}`} value={search} onChange={event => setSearch(event.target.value)} /></div>
-      <div className="usage-session-actions"><button type="button" disabled={disabled} onClick={() => onChange({ mode: "all", ids: [] })}>全选当前时间候选</button><button type="button" disabled={disabled} onClick={() => onChange({ mode: "explicit", ids: [] })}>清空</button><span>{ids.size} / {options.length}</span></div>
+      <div className="usage-session-search">
+        <input ref={searchBox} placeholder={placeholder} aria-label={`搜索${noun}`} value={search} onChange={event => setSearch(event.target.value)} />
+        {search && <button type="button" className="usage-session-clear" aria-label="清空搜索" onClick={() => { setSearch(""); searchBox.current?.focus({ preventScroll: true }); }}>×</button>}
+      </div>
+      <div className="usage-session-actions">
+        <button type="button" disabled={disabled} onClick={() => onChange({ mode: "all", ids: [] })}>全选当前时间候选</button>
+        {term && shown.length > 0 && <button type="button" disabled={disabled} onClick={selectShown}>仅选搜索结果 ({shown.length})</button>}
+        <button type="button" disabled={disabled} onClick={() => onChange({ mode: "explicit", ids: [] })}>清空</button>
+        <span>{ids.size} / {options.length}</span>
+      </div>
       <div className="usage-session-list">
-        {shown.length ? shown.map(option => <label className="usage-session-row" key={option.id}>
-          <input type="checkbox" disabled={disabled} checked={ids.has(option.id)} onChange={() => toggle(option.id)} />
-          <span className="usage-session-name"><strong title={option.title}>{option.title}</strong><small>{sessionMeta(option, timezone).join(" · ")}</small></span>
-          <span className="usage-session-tokens">{compact(option.tokens)}<small>tokens{option.estimated_tokens ? " · 含区间估算" : ""}</small></span>
-        </label>) : <p className="usage-picker-empty">{options.length ? `没有符合搜索的${noun}` : "当前时间内没有用量记录"}</p>}
+        {shown.length ? shown.map(option => <div className="usage-session-row-wrap" key={option.id}>
+          <label className="usage-session-row">
+            <input type="checkbox" disabled={disabled} checked={ids.has(option.id)} onChange={() => toggle(option.id)} />
+            <span className="usage-session-name"><strong title={option.title}>{option.title}</strong><small>{sessionMeta(option, timezone).join(" · ")}</small></span>
+            <span className="usage-session-tokens" title={exact(option.tokens)}>{short(option.tokens)}<small>tokens{option.estimated_tokens ? " · 含区间估算" : ""}</small></span>
+          </label>
+          <button type="button" className="usage-session-only" disabled={disabled} title={`仅查看这个${noun}`} onClick={() => { onChange({ mode: "explicit", ids: [option.id] }); close(); }}>只看</button>
+        </div>) : <p className="usage-picker-empty">{options.length ? `没有符合搜索的${noun}` : "当前时间内没有用量记录"}</p>}
       </div>
       <div className="usage-picker-footer"><span>只列出所选时间内有 Token 消耗的{noun}</span><button type="button" className="usage-picker-done" onClick={close}>完成</button></div>
     </div>}

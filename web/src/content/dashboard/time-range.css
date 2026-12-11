@@ -1,12 +1,23 @@
-.usage-range-control { position:relative; padding-bottom:20px; }
+.usage-range-control { position:relative; padding-bottom:14px; }
 .usage-range-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
-.usage-range-heading { display:flex; align-items:center; gap:12px; font-size:12px; color:var(--text); font-weight:500; margin-bottom:10px; }
-.usage-range-mode { color:var(--accent); font-size:11px; }
-.usage-range-line { position:relative; display:flex; gap:14px; align-items:center; }
+.usage-range-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px; font-size:12px; color:var(--text); font-weight:500; margin-bottom:9px; }
+.usage-range-title { color:var(--secondary); font-weight:500; }
+.usage-range-quick { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.usage-range-quick button { border:1px solid transparent; border-radius:7px; padding:3px 9px; background:transparent; color:var(--secondary); font:inherit; font-size:12px; font-weight:500; cursor:pointer; transition:background-color .14s ease, color .14s ease, border-color .14s ease; }
+.usage-range-quick button:hover { background:var(--control-hover); color:var(--text); }
+.usage-range-quick button.is-active { background:color-mix(in srgb, var(--accent) 12%, var(--control)); border-color:color-mix(in srgb, var(--accent) 42%, transparent); color:var(--accent); font-weight:600; }
+.usage-range-mode { color:var(--accent); font-size:11px; padding:2px 8px; border-radius:999px; background:color-mix(in srgb, var(--accent) 10%, transparent); }
+.usage-range-bounds-hint { margin-left:auto; font-size:11px; font-weight:400; color:var(--secondary); }
+.usage-range-line { position:relative; display:flex; gap:10px; align-items:center; }
+.usage-range-stepper { display:inline-flex; flex:none; border:1px solid var(--border-strong); border-radius:8px; overflow:hidden; background:var(--control); }
+.usage-range-step { display:inline-flex; align-items:center; justify-content:center; width:34px; height:40px; border:0; background:transparent; color:var(--text); cursor:pointer; transition:background-color .14s ease, color .14s ease; }
+.usage-range-step + .usage-range-step { border-left:1px solid var(--border); }
+.usage-range-step:hover:not(:disabled) { background:var(--control-hover); color:var(--accent); }
+.usage-range-step:disabled { opacity:.35; cursor:not-allowed; }
 .usage-range-line .usage-range-input { flex:1; min-width:0; font-variant-numeric:tabular-nums; }
-.usage-range-zone { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--text); }
-.usage-range-zone select { max-width:210px; height:42px; padding:0 34px 0 11px; border-radius:8px; border:1px solid var(--border-strong); background:var(--control) no-repeat right 12px center / 14px 14px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23898d99' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E"); appearance:none; color:var(--text); font:inherit; }
-.usage-range-help { display:flex; justify-content:space-between; gap:12px; font-size:11px; color:var(--secondary); margin-top:11px; }
+.usage-range-zone { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--secondary); }
+.usage-range-zone select { max-width:210px; height:42px; padding:0 34px 0 11px; border-radius:8px; border:1px solid var(--border-strong); background:var(--control) no-repeat right 12px center / 14px 14px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23898d99' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E"); appearance:none; color:var(--text); font:inherit; cursor:pointer; }
+.usage-range-zone select:hover { background-color:var(--control-hover); }
 .usage-range-panel { display:flex; background:var(--surface-raised); color:var(--text); font-variant-numeric:tabular-nums; }
 .usage-range-shortcuts { width:230px; flex:none; padding:15px 10px; border-right:1px solid var(--border); }
 .usage-range-section-title,.usage-range-recent summary { font-size:11px; color:var(--text); font-weight:500; padding:3px 9px 8px; }
@@ -44,6 +55,8 @@
 .usage-range-error { margin:10px 0 0; font-size:12px; color:var(--negative); }
 /* The panel always opens right under the input, in line with it. The component's own placing could put it over the heading, or above the top of the page on a window with little room, where it could not be reached. A window too short for it scrolls it inside. On a narrow window it slides left to the window's edge. */
 .usage-range-popup { z-index:50; max-width:calc(100vw - 32px); top:calc(100% + 8px)!important; left:var(--usage-range-shift, 0px)!important; max-height:calc(100dvh - 72px); overflow-y:auto; }
+.usage-range-popup .ant-picker-panel-container { border:1px solid var(--border-strong); box-shadow:0 16px 40px -12px rgb(0 0 0 / 34%); border-radius:12px; overflow:hidden; }
+.usage-range-popup .ant-picker-time-panel-column { scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
 @media (max-width:800px) {
   .usage-range-panel { flex-direction:column; }
   .usage-range-shortcuts { width:100%; border-right:0; border-bottom:1px solid var(--border); padding:9px 10px; }
@@ -62,11 +75,12 @@
   .usage-range-panel-hint { flex:none; padding:10px 12px 6px; border-top:1px solid var(--border); }
   .usage-range-confirm { margin:0 12px 12px auto; }
   .usage-range-line { flex-wrap:wrap; gap:10px; }
-  .usage-range-line .usage-range-input { width:100%; flex:auto; }
-  .usage-range-zone { width:100%; justify-content:space-between; }
-  .usage-range-zone select { max-width:none; width:calc(100% - 40px); }
+  .usage-range-stepper { order:1; }
+  .usage-range-line .usage-range-input { width:100%; flex:1 1 100%; order:0; }
+  .usage-range-zone { flex:1; min-width:0; order:2; justify-content:flex-end; }
+  .usage-range-zone select { max-width:none; min-width:0; flex:1; width:100%; }
+  .usage-range-bounds-hint { display:none; }
   .usage-range-panel-hint { text-wrap:balance; }
-  .usage-range-help { flex-wrap:wrap; gap:5px; }
 }
 @media (max-width:480px) {
   .usage-range-popup .ant-picker-datetime-panel { flex-direction:column; }

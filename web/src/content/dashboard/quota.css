@@ -2,6 +2,8 @@
 .usage-quota-card { min-width:0; }
 .usage-quota-latest { display:flex; align-items:baseline; gap:8px; margin-right:8px; }
 .usage-quota-latest strong { font-size:20px; font-weight:600; }
+.usage-quota-latest[data-tone="critical"] strong { color:var(--negative); }
+.usage-quota-latest[data-tone="low"] strong { color:var(--attention); }
 .usage-quota-latest span,.usage-quota-meta,.usage-quota-legend,.usage-quota-note { font-size:11px; color:var(--secondary); }
 .usage-quota-meta { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:14px; }
 .usage-quota-legend { display:flex; flex-wrap:wrap; gap:16px; margin-bottom:8px; }
@@ -57,18 +59,24 @@
 /* A wide table scrolls inside the card instead of widening the page. */
 .usage-quota-account-scroll { overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
 .usage-quota-account-table { width:100%; min-width:640px; table-layout:fixed; border-collapse:collapse; font-size:12px; }
-.usage-quota-account-table th,.usage-quota-account-table td { padding:9px 16px 9px 0; border-bottom:1px solid var(--border); white-space:nowrap; text-align:left; overflow:hidden; text-overflow:ellipsis; }
+.usage-quota-account-table th,.usage-quota-account-table td { padding:10px 14px 10px 0; border-bottom:1px solid var(--border); white-space:nowrap; text-align:left; overflow:hidden; text-overflow:ellipsis; }
 .usage-quota-account-table thead th { font-weight:500; color:var(--secondary); }
-.usage-quota-account-table thead th:nth-child(1) { width:104px; }
-.usage-quota-account-table thead th:nth-child(2) { width:270px; }
-.usage-quota-account-table thead th:nth-child(3) { width:120px; }
+.usage-quota-account-table thead th:nth-child(1) { width:92px; }
+.usage-quota-account-table thead th:nth-child(2) { width:215px; }
+.usage-quota-account-table thead th:nth-child(3) { width:92px; }
+.usage-quota-account-table tbody tr:hover td { background:color-mix(in srgb, var(--control-hover) 55%, transparent); }
 /* The plan is written once, beside the first of its windows. */
 .usage-quota-account-table tbody th { font-weight:600; color:var(--text); vertical-align:top; }
 .usage-quota-account-table tbody tr:last-child th,.usage-quota-account-table tbody tr:last-child td { border-bottom:0; }
 /* How much of the window is left, in the colour of the quota points. With nothing left the track stays empty. */
-.usage-quota-meter { display:inline-block; width:150px; height:6px; margin-right:12px; border-radius:3px; background:var(--chart-neutral-fill); vertical-align:1px; overflow:hidden; }
-.usage-quota-meter i { display:block; height:100%; border-radius:3px; background:var(--quota-line); }
+.usage-quota-meter { display:inline-block; width:132px; height:6px; margin-right:10px; border-radius:3px; background:var(--chart-neutral-fill); vertical-align:1px; overflow:hidden; }
+.usage-quota-meter i { display:block; height:100%; border-radius:3px; background:var(--quota-line); transition:width .2s ease; }
+.usage-quota-account-table td[data-tone="critical"] .usage-quota-meter i { background:var(--negative); }
+.usage-quota-account-table td[data-tone="low"] .usage-quota-meter i { background:var(--attention); }
 .usage-quota-account-table td strong { font-weight:600; }
+.usage-quota-account-table td[data-tone="critical"] strong { color:var(--negative); }
+.usage-quota-account-table td[data-tone="low"] strong { color:var(--attention); }
+.usage-quota-reset-rel { margin-left:8px; font-size:11px; color:var(--secondary); font-weight:400; }
 .usage-quota-account-table .usage-stale-chip { margin-left:8px; vertical-align:1px; }
 .usage-quota-account-note { margin:12px 0 0; font-size:11px; line-height:1.7; color:var(--secondary); }
 /* The charts under the summary open from one line, like the totals table. */

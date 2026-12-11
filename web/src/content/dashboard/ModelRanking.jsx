@@ -14,7 +14,7 @@ const SHOWN = 3;
 // SHOWN rows; the rest wait behind "展开其余 N 条". When agents are combined,
 // its bar is split by agent, each in its own colour, and a bar of every agent's
 // share of the range stands above the list.
-export function ModelRanking({ state, provider, applied, merge, onMergeChange }) {
+export function ModelRanking({ state, provider, applied, merge, onMergeChange, currentModelKeys = null, onJumpModel = null, onSelectProvider = null }) {
   const [scope, setScope] = useState(() => { try { return localStorage.getItem("codex-usage:rank-scope:" + provider.key) === "all" ? "all" : "current"; } catch { return "current"; } });
   const [all, setAll] = useState(false);
   useEffect(() => { try { localStorage.setItem("codex-usage:rank-scope:" + provider.key, scope); } catch {} }, [provider.key, scope]);
@@ -42,20 +42,34 @@ export function ModelRanking({ state, provider, applied, merge, onMergeChange })
     <p className="usage-rank-note">按当前时间范围（{wallText(applied.start)} ～ {wallText(applied.end)}，{zoneLabel(applied.timezone)}）统计全部{provider.noun}，不随上方的{provider.noun}筛选变化。</p>
     {scope === "all" && <div className="usage-rank-agents">
       <div className="usage-agents-bar" aria-hidden="true" style={agentWhole > 0 ? { background: agentGradient(agents.map(agent => ({ agent: agent.key, share: totals[agent.key] }))) } : undefined} />
-      <ul className="usage-agents-list">{agents.map(agent => <li key={agent.key}><i className={`usage-agent-${agent.key}`} aria-hidden="true" /><span>{agent.label}</span>
-        {entryOf(agent)?.status === "ready" ? <><strong title={exact(totals[agent.key])}>{short(totals[agent.key])}</strong><span>{percent(totals[agent.key], agentWhole) ?? "0.0"}%</span></>
-          : <span className={entryOf(agent)?.status === "error" ? "usage-stat-quiet is-error" : "usage-stat-quiet"}>{entryOf(agent)?.status === "empty" ? "没有记录" : "未读到"}</span>}</li>)}</ul>
+      <ul className="usage-agents-list">{agents.map(agent => {
+        const current = agent.key === provider.key;
+        const body = <><i className={`usage-agent-${agent.key}`} aria-hidden="true" /><span>{agent.label}</span>
+          {entryOf(agent)?.status === "ready" ? <><strong title={exact(totals[agent.key])}>{short(totals[agent.key])}</strong><span>{percent(totals[agent.key], agentWhole) ?? "0.0"}%</span></>
+            : <span className={entryOf(agent)?.status === "error" ? "usage-stat-quiet is-error" : "usage-stat-quiet"}>{entryOf(agent)?.status === "empty" ? "没有记录" : "未读到"}</span>}</>;
+        return <li key={agent.key}>{!current && onSelectProvider
+          ? <button type="button" className="usage-agent-switch" title={`切换到 ${agent.label} 查看详细图表`} onClick={() => onSelectProvider(agent.key)}>{body}</button>
+          : <span className={current ? "usage-agent-current" : undefined}>{body}</span>}</li>;
+      })}</ul>
     </div>}
     {!rows.length ? <p className="usage-rank-empty">{waiting ? "正在读取各智能体的用量…" : "这个时间范围内没有模型用量记录。"}</p> : <>
-      <ol className="usage-rank-list">{shown.map((row, index) => <li className="usage-rank-row" key={row.key}>
-        <span className="usage-rank-order">{index + 1}</span>
-        <span className="usage-rank-name" title={row.writings.join("、")}>{row.title}{merge && row.writings.length > 1 && <small>{row.writings.length} 种写法</small>}</span>
-        <span className="usage-rank-track" role="img" aria-label={agents.filter(agent => row.by[agent.key] > 0).map(agent => `${agent.label} ${short(row.by[agent.key])}`).join("，")}>
-          <span className="usage-rank-fill" style={{ width: `${row.tokens / largest * 100}%`, background: agentGradient(agents.map(agent => ({ agent: agent.key, share: row.by[agent.key] }))) }} /></span>
-        <strong className="usage-rank-value" title={exact(row.tokens)}>{short(row.tokens)}</strong>
-        <span className="usage-rank-share">{percent(row.tokens, whole) ?? "0.0"}%</span>
-        <span className="usage-rank-count">{exact(row.count)} {countWord}</span>
-      </li>)}</ol>
+      <ol className="usage-rank-list">{shown.map((row, index) => {
+        const jumpable = Boolean(onJumpModel && currentModelKeys?.has(row.key));
+        return <li className={`usage-rank-row${jumpable ? " is-clickable" : ""}`} data-rank={index + 1} key={row.key}
+          onClick={jumpable ? event => { if (!event.target.closest("button")) onJumpModel(row.key); } : undefined}>
+          <span className="usage-rank-order">{index + 1}</span>
+          {jumpable
+            ? <button type="button" className="usage-rank-name usage-rank-jump" title={`${row.writings.join("、")} · 点击定位到下方该模型的用量图`} onClick={() => onJumpModel(row.key)}>
+                <span>{row.title}</span>{merge && row.writings.length > 1 && <small>{row.writings.length} 种写法</small>}
+              </button>
+            : <span className="usage-rank-name" title={row.writings.join("、")}>{row.title}{merge && row.writings.length > 1 && <small>{row.writings.length} 种写法</small>}</span>}
+          <span className="usage-rank-track" role="img" aria-label={agents.filter(agent => row.by[agent.key] > 0).map(agent => `${agent.label} ${short(row.by[agent.key])}`).join("，")}>
+            <span className="usage-rank-fill" style={{ width: `${row.tokens / largest * 100}%`, background: agentGradient(agents.map(agent => ({ agent: agent.key, share: row.by[agent.key] }))) }} /></span>
+          <strong className="usage-rank-value" title={exact(row.tokens)}>{short(row.tokens)}</strong>
+          <span className="usage-rank-share">{percent(row.tokens, whole) ?? "0.0"}%</span>
+          <span className="usage-rank-count">{exact(row.count)} {countWord}</span>
+        </li>;
+      })}</ol>
       {rows.length > SHOWN && <Button className="usage-rank-more" onClick={() => setAll(value => !value)} aria-expanded={all}>{all ? "收起" : `展开其余 ${rows.length - shown.length} 条`}</Button>}
       {failed.length > 0 && <p className="usage-rank-note">未能读到 {failed.map(agent => agent.label).join("、")} 的用量，排名暂不含它们。点“立即同步”后再试。</p>}
     </>}

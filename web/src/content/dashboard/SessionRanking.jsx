@@ -32,10 +32,15 @@ export function SessionRanking({ options, selection, provider, onSelect, timezon
     {!rows.length ? <p className="usage-rank-empty">这个时间范围内没有{noun}用量记录。</p> : <>
       <ol className="usage-rank-list usage-rank-list-sessions">{shown.map(row => {
         const only = row.id === onlyId;
-        return <li className={`usage-rank-row${only ? " is-selected" : ""}`} key={row.id}>
+        const rank = rankOf.get(row.id);
+        return <li className={`usage-rank-row is-clickable${only ? " is-selected" : ""}`} data-rank={rank} key={row.id}
+          onClick={event => { if (!event.target.closest("button")) onSelect(row.id); }}>
           <span className="usage-rank-order">{rankOf.get(row.id)}</span>
           <button type="button" className="usage-rank-name usage-rank-pick" onClick={() => onSelect(row.id)} aria-pressed={only}
-            title={`${name(row)} · 点一下只看这个${noun}，再点恢复全部`}><span>{name(row)}</span><small>{sessionMeta(row, timezone).join(" · ")}</small></button>
+            title={`${name(row)} · 点一下只看这个${noun}，再点恢复全部`}>
+            <span className="usage-rank-title-line"><span>{name(row)}</span>{only && <em className="usage-rank-active-pill">仅看此项</em>}</span>
+            <small>{sessionMeta(row, timezone).join(" · ")}</small>
+          </button>
           <span className="usage-rank-track" aria-hidden="true"><span className="usage-rank-fill" style={{ width: `${row.tokens / largest * 100}%` }}><i className={`usage-agent-${provider.key}`} style={{ width: "100%" }} /></span></span>
           <strong className="usage-rank-value" title={exact(row.tokens)}>{short(row.tokens)}</strong>
           <span className="usage-rank-share">{percent(row.tokens, whole) ?? "0.0"}%</span>

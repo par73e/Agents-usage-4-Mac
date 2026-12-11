@@ -127,6 +127,30 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const showRange = range => { setApplied({ start: range.start, end: range.end, timezone: applied.timezone }); setFollowNow(false); setRelativeKey(null); };
   // A session chosen in the ranking is left alone in the charts; chosen again, all of them come back.
   const pickSession = id => setSelection(current => current.mode === "explicit" && current.ids.length === 1 && current.ids[0] === id ? { mode: "all", ids: [] } : { mode: "explicit", ids: [id] });
+  const currentModelKeys = useMemo(() => new Set((plotResult?.models || EMPTY).map(group => group.key)), [plotResult]);
+  const highlightTimer = useRef(0);
+  useEffect(() => () => clearTimeout(highlightTimer.current), []);
+  const jumpToModel = key => {
+    const id = modelId(key);
+    const card = document.querySelector(`[data-component-id="${CSS.escape(id)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.remove("usage-card-flash");
+    void card.offsetWidth;
+    card.classList.add("usage-card-flash");
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => card.classList.remove("usage-card-flash"), 1600);
+  };
+  const activeFilterSummary = useMemo(() => {
+    if (selection.mode !== "explicit") return null;
+    if (!selection.ids.length) return `当前未选中任何${noun}`;
+    if (selection.ids.length === 1) {
+      const match = (result?.options || EMPTY).find(option => option.id === selection.ids[0]);
+      return `仅看 1 个${noun}：${match?.title || selection.ids[0]}`;
+    }
+    return `仅看已选 ${selection.ids.length} / ${(result?.options || EMPTY).length} 个${noun}`;
+  }, [selection, result?.options, noun]);
+  const isZoomed = Boolean(result && (zoom[0] > 0 || zoom[1] < result.bins.length - 1));
   const checkTime = localRefresh?.checkedAt ? new Date(localRefresh.checkedAt).toLocaleTimeString("zh-CN", { timeZone: zone, hour12: false }) : "正在检查";
   const stamp = value => value ? new Date(value).toLocaleString("zh-CN", { timeZone: zone, hour12: false }) : "暂无记录";
   const coverageDate = value => value ? new Date(value).toLocaleDateString("zh-CN", { timeZone: zone }) : "暂无记录";
@@ -154,7 +178,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const modelCount = result && mergeVariants && plotResult.models.length !== result.models.length
     ? `${plotResult.models.length} 组模型（${result.models.length} 个名称）` : result ? `${result.models.length} 个模型` : "";
   return <>
-    <section className="usage-topline"><div><h1>Token 用量</h1><p>按时间、{noun}和模型查看 {provider.label} 的本地使用记录</p></div><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : ""}>{localRefresh?.error ? "同步中断，请手动重试" : localRefresh?.connected ? `手动同步 · 刷新会同时读取全部 ${PROVIDERS.length} 个平台的日志` : "正在连接本机服务…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
+    <section className="usage-topline"><div><h1>Token 用量</h1><p>按时间、{noun}和模型查看 {provider.label} 的本地使用记录</p></div><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : localRefresh?.busy ? "usage-sync-busy" : ""}>{localRefresh?.error ? "同步中断，请手动重试" : localRefresh?.busy ? `正在同步全部 ${PROVIDERS.length} 个平台的日志…` : localRefresh?.connected ? `上次同步 ${checkTime} · 刷新同时读取全部 ${PROVIDERS.length} 个平台` : "正在连接本机服务…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
     {syncIssue && <p className="usage-error" role="status">{syncIssue}</p>}
     <section className="usage-filter-surface" aria-label="平台、时间与用量筛选">
       <ProviderSwitch value={provider.key} onChange={onProviderChange} />
@@ -175,14 +199,20 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
     {!result && loading ? <div className="usage-loading" role="status"><span />正在汇总所选区间…</div>
       : noRecords ? <section className="usage-empty usage-source-empty" role="status"><img src={ICONS[provider.key]} alt="" width="44" height="44" /><h2>{emptySource(provider).title}</h2><p>{emptySource(provider).body}</p></section>
       : result && <div className="usage-results" aria-busy={loading || result.generation !== index?.generation} inert={result.queryKey !== queryKey ? true : undefined}>
+      {activeFilterSummary && <div className="usage-active-filter" role="status">
+        <span className="usage-active-filter-dot" aria-hidden="true" />
+        <span className="usage-active-filter-text">{activeFilterSummary}</span>
+        <button type="button" className="usage-active-filter-clear" onClick={() => setSelection({ mode: "all", ids: [] })}>恢复全部{noun}</button>
+      </div>}
       {/* The display range of the charts, on every agent's page alike: drag either end to show part of the selected range. The totals stay those of the whole range. */}
-      {result.bins.length > 1 && <div className="usage-zoom" title="拖动两端可只看所选范围中的一段时间，各图表一起变化；所选范围的合计不变。范围很长、柱子被合并时，把它拖窄到 120 个时段以内可恢复所选粒度。">
+      {result.bins.length > 1 && <div className={`usage-zoom${isZoomed ? " is-zoomed" : ""}`} title="拖动两端可只看所选范围中的一段时间，各图表一起变化；所选范围的合计不变。范围很长、柱子被合并时，把它拖窄到 120 个时段以内可恢复所选粒度。">
         <RangeSlider label="显示范围" labelPlacement="inline" min={0} max={result.bins.length - 1} step={1} value={zoom} onChange={setZoom} formatValue={i => result.bins[Math.round(i)]?.label || ""} />
-        {(zoom[0] > 0 || zoom[1] < result.bins.length - 1) && <button type="button" className="usage-zoom-reset" onClick={() => setZoom([0, result.bins.length - 1])}>重置</button>}
+        {isZoomed && <span className="usage-zoom-meta">{zoom[1] - zoom[0] + 1} / {result.bins.length} 个时段</span>}
+        {isZoomed && <button type="button" className="usage-zoom-reset" onClick={() => setZoom([0, result.bins.length - 1])}>重置缩放</button>}
       </div>}
       <TotalUsageChart result={plotResult} quiet={quiet} mode={mode} provider={provider} comparison={comparison} onTrimRange={showRange} />
       {quotaAvailable(index) ? <QuotaCharts result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} /> : <QuotaUnavailable provider={provider} />}
-      <ModelRanking state={agentModels} provider={provider} applied={applied} merge={mergeVariants} onMergeChange={setMergeVariants} />
+      <ModelRanking state={agentModels} provider={provider} applied={applied} merge={mergeVariants} onMergeChange={setMergeVariants} currentModelKeys={currentModelKeys} onJumpModel={jumpToModel} onSelectProvider={onProviderChange} />
       <SessionRanking options={result.options || EMPTY} selection={selection} provider={provider} onSelect={pickSession} timezone={zone} />
       {result.models.length ? <section className="usage-models-section" aria-label="各模型用量">
         <div className="usage-section-head"><h2>各模型用量</h2><span className="usage-section-count">{modelCount}</span>

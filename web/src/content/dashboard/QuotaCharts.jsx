@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, ChartMark, ChartTooltip, DataComponent, InfoTooltip, Switch } from "../../data-app-public.jsx";
 import { timeTicks } from "./time-ticks.js";
-import { QUOTA_LEFT, QUOTA_RIGHT, planLabel, quotaAccounts, quotaChartOrder, quotaEventBand, quotaMarks, quotaLatest, quotaPosition, quotaView, retainQuotaRows, windowLabel } from "./quota-view.js";
+import { QUOTA_LEFT, QUOTA_RIGHT, planLabel, quotaAccounts, quotaChartOrder, quotaEventBand, quotaMarks, quotaLatest, quotaPosition, quotaTone, quotaView, resetRelativeText, retainQuotaRows, windowLabel } from "./quota-view.js";
 import { daysAgo } from "./format.js";
 import { zoneMinute } from "./range-compare.js";
 import "./quota.css";
@@ -73,11 +73,12 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
   const staleDays = points.length && view.end > Date.now() - DAY ? daysAgo(points.at(-1).timestamp_ms) : 0;
   // Whether the selected range holds a record at all: then an empty chart is only a narrowed one.
   const inRange = fullRange && points.some(point => point.timestamp_ms >= fullRange.start_ms && point.timestamp_ms < fullRange.end_ms);
-  const heading = <div className="usage-quota-latest" data-reviewed-rows><strong>{latest ? `${latest.remaining_percent}%` : "—"}</strong><span>{latest ? "最近一次观测" : "所选范围内没有记录"}</span>
+  const windowTitle = `${planLabel(window.plan_type)} · ${windowLabel(window.window_minutes)}`;
+  const heading = <div className="usage-quota-latest" data-tone={latest ? quotaTone(latest.remaining_percent) : undefined} data-reviewed-rows><strong>{latest ? `${latest.remaining_percent}%` : "—"}</strong><span>{latest ? "最近一次观测" : "所选范围内没有记录"}</span>
     {staleDays >= 1 && <span className="usage-stale-chip">已 {staleDays} 天没有新记录</span>}</div>;
   const scopeFilters = [{ label: "时间范围", value: `${dateLabel(view.start, result.timezone)} 至 ${dateLabel(view.end, result.timezone)}` }, { label: "时区", value: result.timezone }, { label: "范围", value: "按账户统计 · 不按会话筛选" }];
   const description = "每个点是日志报告的账户额度，点之间不连线。可开启缺失记录背景，标出超过 15 分钟没有快照的时段。回升阴影标记两次观测之间的可能发生区间，不代表服务端实际重置时间或原因。";
-  if (!view.points.length) return <DataComponent id={id} queryId="quota" kind="custom" title="账户剩余额度" description={description}
+  if (!view.points.length) return <DataComponent id={id} queryId="quota" kind="custom" title={`账户剩余额度 · ${windowTitle}`} description={description}
     variant="card" className="usage-quota-card usage-quota-card-quiet" displayRows={[]} sourceRows={evidence} scopeFilters={scopeFilters} headerControls={heading}>
     <div className="usage-quota-quiet">
       {inRange ? <p>图表现在显示的这段时间里没有额度记录。{onResetZoom && <Button onClick={onResetZoom}>显示整个时间范围</Button>}</p>
@@ -87,7 +88,7 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
       </> : <p>所选时间范围内没有额度记录，日志里也还没有更早的观测。出现记录后会自动显示；不会从 Token 用量换算百分比。</p>}
     </div>
   </DataComponent>;
-  return <DataComponent id={id} queryId="quota" kind="custom" title="账户剩余额度" description={description}
+  return <DataComponent id={id} queryId="quota" kind="custom" title={`账户剩余额度 · ${windowTitle}`} description={description}
     variant="card" className="usage-quota-card" displayRows={view.points} sourceRows={evidence} scopeFilters={scopeFilters} headerControls={heading}>
     <div className="usage-quota-meta" data-reviewed-rows><span>{planLabel(window.plan_type)} · {windowLabel(window.window_minutes)}</span><span>按账户统计 · 不随会话筛选</span>
       <InfoTooltip label="这些数字的来源"><p>日志里把这一项记作 {window.limit_id} / {window.slot}。额度按账户统计，日志不含可靠的账户身份，切换账户也可能造成变化。</p></InfoTooltip></div>
@@ -155,12 +156,14 @@ function QuotaAccounts({ result, windows, sourceRows }) {
       <thead><tr><th scope="col">套餐</th><th scope="col">剩余</th><th scope="col">窗口</th><th scope="col">观测时间</th><th scope="col">预计重置</th></tr></thead>
       <tbody>{rows.map(({ group, window, index, point }) => {
         const stale = reachesNow ? daysAgo(point.timestamp_ms) : 0;
+        const tone = quotaTone(point.remaining_percent);
+        const resetRel = point.resets_at ? resetRelativeText(point.resets_at) : "";
         return <tr key={window.key}>
           {index === 0 && <th scope="rowgroup" rowSpan={group.windows.length}>{planLabel(group.plan)}</th>}
-          <td><span className="usage-quota-meter" aria-hidden="true"><i style={{ width: `${point.remaining_percent}%` }} /></span><strong>{point.remaining_percent}%</strong></td>
+          <td data-tone={tone}><span className="usage-quota-meter" aria-hidden="true"><i style={{ width: `${point.remaining_percent}%` }} /></span><strong>{point.remaining_percent}%</strong></td>
           <td>{windowLabel(window.window_minutes).replace("窗口", "")}</td>
           <td>{dateLabel(point.timestamp, zone)}{stale >= 1 && <span className="usage-stale-chip">已 {stale} 天没有新记录</span>}</td>
-          <td>{point.resets_at ? dateLabel(point.resets_at, zone) : "未记录"}</td>
+          <td>{point.resets_at ? <>{dateLabel(point.resets_at, zone)}{resetRel && <small className="usage-quota-reset-rel">{resetRel}</small>}</> : "未记录"}</td>
         </tr>; })}</tbody>
     </table></div>
     <p className="usage-quota-account-note" data-reviewed-rows>按日志写明的套餐分组。日志不带账号身份，同一套餐的多个账号合在一行。</p>
