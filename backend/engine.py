@@ -1,7 +1,7 @@
 """Local log index and timezone-aware query engine. Source access is read-only."""
 from __future__ import annotations
-from collections import Counter, defaultdict
-from contextlib import ExitStack
+from collections import Counter
+from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
 import bisect
 import hashlib
@@ -10,7 +10,6 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
-from zoneinfo import ZoneInfo
 from .legacy_reader import parse_minute, parse_record, parse_zone, index_coverage
 from .quota import parse_quota, deduplicate_quota, query_quota
 from .logfiles import compressed_lines, log_paths, zstd_executable
@@ -31,34 +30,46 @@ def query_usage(engine, body):
     Antigravity all resolve through this one path, so bucketing, totals and
     session rules cannot drift apart between platforms.
     """
+    if not all(isinstance(body.get(key),str) for key in ('start','end')):
+        raise QueryError('开始和结束时间必须为字符串。')
+    selection=body.get('sessions',{'mode':'all'})
+    if not isinstance(selection,dict):raise QueryError('会话选择必须为对象。')
+    ids=selection.get('ids',[])
+    if not isinstance(ids,list) or not all(isinstance(value,str) for value in ids):
+        raise QueryError('会话编号必须为字符串列表。')
+    mode=selection.get('mode','all')
+    if mode not in ['all','explicit']:raise QueryError('无效的会话选择。')
+    supplied=set(ids)
     with engine.lock:
         if body.get('generation') and body['generation']!=engine.generation:raise QueryError('日志索引已更新，请重新载入页面。')
         zone=parse_zone(body.get('timezone','Asia/Shanghai'))
-        start=parse_minute(body['start'].replace('T',' '),zone);end=parse_minute(body['end'].replace('T',' '),zone)
+        start=parse_minute(body['start'],zone);end=parse_minute(body['end'],zone)
         if end<=start:raise QueryError('结束时间必须晚于开始时间。')
         gran=body.get('granularity','6h')
         if gran not in ['1h','6h','12h','day']:raise QueryError('不支持这个分组粒度。')
-        # The switch removes identified compaction calls everywhere, sessions included.
-        scoped=[r for r in engine.rows if start.timestamp()*1000<=r['timestamp_ms']<end.timestamp()*1000 and (body.get('include_compaction',True) or not r['compaction'])]
         start_ms=int(start.timestamp()*1000);end_ms=int(end.timestamp()*1000)
+        # Use the same response population for session options and aggregates.
+        include_compaction=body.get('include_compaction',True)
+        scoped=[r for r in engine.rows if start_ms<=r['timestamp_ms']<end_ms and r['total_tokens']>0
+                and (include_compaction or not r['compaction'])]
         legacy=[r for r in engine.legacy_rows if overlaps(r,start_ms,end_ms)]
-        options={};activity={}
+        options={};first_seen={};activity={}
         for r in scoped:
-            if r['total_tokens']<=0:continue
             item=options.setdefault(r['thread_id'],{'id':r['thread_id'],'title':r['title'],'kind':r['kind'],'tokens':0,'responses':0,'first':r['timestamp'],'latest':r['timestamp']})
             item['tokens']+=r['total_tokens'];item['responses']+=1
             # First and last response let the picker tell untitled sessions apart.
-            item['first']=min(item['first'],r['timestamp']);item['latest']=max(item['latest'],r['timestamp'])
-            activity[r['thread_id']]=max(activity.get(r['thread_id'],r['timestamp_ms']),r['timestamp_ms'])
+            thread=r['thread_id'];stamp=r['timestamp_ms']
+            if stamp<first_seen.setdefault(thread,stamp):
+                first_seen[thread]=stamp;item['first']=r['timestamp']
+            if stamp>=activity.get(thread,stamp):
+                activity[thread]=stamp;item['latest']=r['timestamp']
             if r.get('project'):item['project']=r['project']
         for r in legacy:
             amount=allocated(r,start_ms,end_ms)
             if amount<=0:continue
             item=options.setdefault(r['thread_id'],{'id':r['thread_id'],'title':r['title'],'kind':r['kind'],'tokens':0,'responses':0})
             item['tokens']+=amount;item['estimated_tokens']=item.get('estimated_tokens',0)+amount
-        selection=body.get('sessions',{'mode':'all'});mode=selection.get('mode','all')
-        if mode not in ['all','explicit']:raise QueryError('无效的会话选择。')
-        supplied=set(selection.get('ids',[]));selected=set(options) if mode=='all' else supplied&set(options)
+        selected=set(options) if mode=='all' else supplied&set(options)
         scoped=[r for r in scoped if r['thread_id'] in selected]
         legacy=[r for r in legacy if r['thread_id'] in selected and allocated(r,start_ms,end_ms)>0]
         bins=make_bins(start,end,zone,gran)
@@ -105,6 +116,11 @@ def query_usage(engine, body):
                 'total_buckets':total_buckets,'legacy_intervals':[dict(r,selected_tokens=allocated(r,start_ms,end_ms)) for r in legacy],
                 'quota':query_quota(engine.quota_rows,start_ms,end_ms)}
 
+def initial_status(engine):
+    return {'generation':'','provider':engine.key,'updated_at':None,'record_count':0,
+            'session_kind':engine.session_kind,'capabilities':list(engine.capabilities)}
+
+
 class Engine:
     key='codex'
     session_kind='会话'
@@ -113,14 +129,13 @@ class Engine:
     def __init__(self, root: Path, database: Path):
         self.root=root.expanduser().resolve(); self.database=database
         database.parent.mkdir(parents=True,exist_ok=True)
-        self.lock=threading.RLock(); self.rows=[]; self.quota_rows=[]; self.legacy_rows=[]; self.status={}; self.generation=''
-        with self.connect() as c:
+        self.lock=threading.RLock(); self.rows=[]; self.quota_rows=[]; self.legacy_rows=[]; self.status=initial_status(self); self.generation=''
+        with closing(self.connect()) as c, c:
             c.executescript('''CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,inode TEXT,size INTEGER,mtime INTEGER,prefix TEXT,checkpoint TEXT,offset INTEGER,state TEXT);
             CREATE TABLE IF NOT EXISTS occurrences(file TEXT,response TEXT,data TEXT,PRIMARY KEY(file,response));
             CREATE INDEX IF NOT EXISTS response_idx ON occurrences(response);
             CREATE TABLE IF NOT EXISTS quota_occurrences(file TEXT,snapshot TEXT,data TEXT,PRIMARY KEY(file,snapshot));
-            CREATE TABLE IF NOT EXISTS legacy_snapshots(file TEXT,snapshot TEXT,data TEXT,PRIMARY KEY(file,snapshot));
-            CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);''')
+            CREATE TABLE IF NOT EXISTS legacy_snapshots(file TEXT,snapshot TEXT,data TEXT,PRIMARY KEY(file,snapshot));''')
 
     def connect(self):
         return sqlite3.connect(self.database,timeout=10)
@@ -136,8 +151,16 @@ class Engine:
             reset=not previous
             if previous:
                 old_inode,old_size,old_mtime,old_prefix,checkpoint,offset,state_json=previous
-                parser_current=json.loads(state_json).get('parser_version')==8
+                state=json.loads(state_json)
+                version=state.get('parser_version')
+                parser_current=version in (8,9)
+                dirty_waiting=False
+                if version==8:
+                    dirty_waiting=state.get('waiting',{}).pop('null',None) is not None
+                    state.pop('defaults',None)
+                    state['parser_version']=9
                 if parser_current and identity==old_inode and st.st_size==old_size and st.st_mtime_ns==old_mtime:
+                    if dirty_waiting:c.execute('UPDATE files SET state=? WHERE path=?',(json.dumps(state),key))
                     stats['unchanged_files']+=1; return
                 reset=compressed or not parser_current or identity!=old_inode or st.st_size<old_size or st.st_size==old_size
                 if not reset and old_size>=2048 and prefix!=old_prefix: reset=True
@@ -148,10 +171,10 @@ class Engine:
                 c.execute('DELETE FROM occurrences WHERE file=?',(key,)); offset=0
                 c.execute('DELETE FROM quota_occurrences WHERE file=?',(key,))
                 c.execute('DELETE FROM legacy_snapshots WHERE file=?',(key,))
-                state={'thread_id':None,'created_ms':None,'inherited_counter':False,'legacy_initial_inherited':None,'parser_version':8,'contexts':{},'waiting':{},'current':None,'defaults':{},'pending':None,'line':0,'invalid':0,'response_records':0,'legacy_counts':0,'legacy_first':None,'legacy_latest':None}
+                state={'thread_id':None,'created_ms':None,'inherited_counter':False,'legacy_initial_inherited':None,'parser_version':9,'contexts':{},'waiting':{},'current':None,'pending':None,'line':0,'invalid':0,'response_records':0,'legacy_counts':0,'legacy_first':None,'legacy_latest':None}
                 stats['reparsed_files']+=1
             else:
-                state=json.loads(previous[6]); stats['appended_files']+=1
+                stats['appended_files']+=1
             if compressed:
                 lines=resources.enter_context(compressed_lines(path)); complete=0; bytes_read=st.st_size
             else:
@@ -202,7 +225,7 @@ class Engine:
                 if not isinstance(p,dict):continue
                 if kind=='turn_context':
                     tid=p.get('turn_id'); settings=(p.get('collaboration_mode') or {}).get('settings') or {}
-                    if tid:
+                    if isinstance(tid,str) and tid:
                         state['current']=tid
                         state['contexts'][tid]={'model':p.get('model') or settings.get('model') or 'unknown','effort':p.get('effort') or settings.get('reasoning_effort') or 'unknown'}
                         # Some versions of Codex write the first response of a turn just before the turn's own context.
@@ -220,7 +243,6 @@ class Engine:
                     s=p.get('thread_settings') or {}; entry={}
                     if s.get('model'):entry['model']=s['model']
                     if s.get('reasoning_effort'):entry['effort']=s['reasoning_effort']
-                    state['defaults'].update(entry)
                     current=state.get('current')
                     if current and current in state['contexts']:state['contexts'][current].update(entry)
                 elif kind=='response_item' and p.get('type')=='configuration_update':
@@ -231,7 +253,8 @@ class Engine:
                     except ValueError:state['invalid']+=1; continue
                     if not isinstance(p.get('thread_id'),str):state['invalid']+=1;continue
                     state['response_records']+=1
-                    ctx=state['contexts'].get(p.get('turn_id'),{})
+                    tid=p.get('turn_id')
+                    ctx=state['contexts'].get(tid,{}) if isinstance(tid,str) else {}
                     obj={'response_id':record.response_id,'timestamp':record.timestamp.isoformat(), 'timestamp_ms':int(record.timestamp.timestamp()*1000),'thread_id':p['thread_id'],'turn_id':p.get('turn_id'), 'model':ctx.get('model','unknown'),'effort':ctx.get('effort','unknown'),'compaction':False,'cache_known':'cached_input_tokens' in p['usage'],**record.values}
                     existing=c.execute('SELECT data FROM occurrences WHERE file=? AND response=?',(key,record.response_id)).fetchone()
                     if existing:
@@ -240,7 +263,8 @@ class Engine:
                         elif old.get('conflict'):obj['conflict']=True
                         else:obj['compaction']=old.get('compaction',False)
                     c.execute('INSERT OR REPLACE INTO occurrences VALUES(?,?,?)',(key,record.response_id,json.dumps(obj)))
-                    if not ctx:state.setdefault('waiting',{}).setdefault(p.get('turn_id'),[]).append(record.response_id)
+                    if not ctx and isinstance(tid,str) and tid:
+                        state['waiting'].setdefault(tid,[]).append(record.response_id)
                     state['pending']=record.response_id
             if compressed:
                 # Exit the decoder here to verify its return code before any
@@ -257,12 +281,12 @@ class Engine:
                 offset+=complete
                 stream.seek(max(0,offset-256)); checkpoint=hashlib.sha256(stream.read(min(256,offset))).hexdigest()
             c.execute('INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?)',(key,identity,st.st_size,st.st_mtime_ns,prefix,checkpoint,offset,json.dumps(state)))
-            stats['bytes_read']+=bytes_read;stats['invalid_records']+=state['invalid']
+            stats['bytes_read']+=bytes_read
 
     def refresh(self):
         with self.lock:
             began=time.monotonic(); stats=Counter(); paths=log_paths(self.root)
-            with self.connect() as c:
+            with closing(self.connect()) as c, c:
                 active={str(p) for p in paths}
                 for (old,) in c.execute('SELECT path FROM files').fetchall():
                     if old not in active:
@@ -301,22 +325,26 @@ class Engine:
             db=self.root/'state_5.sqlite'
             if db.exists():
                 try:
-                    with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=2) as c:
+                    with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=2)) as c:
                         c.execute('PRAGMA query_only=ON')
                         for rid,title,source in c.execute('SELECT id,title,source FROM threads'):
-                            titles[rid]={'title':title or rid[-8:],'kind':'子会话 / 审核' if 'subagent' in source else '会话'}
+                            if not isinstance(rid,str):continue
+                            titles[rid]={'title':title if isinstance(title,str) and title else rid[-8:],
+                                         'kind':'子会话 / 审核' if isinstance(source,str) and 'subagent' in source else '会话'}
                 except sqlite3.Error:stats['title_index_unavailable']+=1
             # The app's local name index holds friendly names; SQLite may retain the original prompt.
             names=self.root/'session_index.jsonl'
             if names.exists():
                 try:
-                    for line in names.open():
-                        try:item=json.loads(line)
-                        except ValueError:continue
-                        title=item.get('thread_name')
-                        if item.get('id') and isinstance(title,str) and title.strip():
-                            previous=titles.get(item['id'],{'kind':'会话'})
-                            titles[item['id']]={**previous,'title':title.strip()}
+                    with names.open(encoding='utf-8',errors='replace') as stream:
+                        for line in stream:
+                            try:item=json.loads(line)
+                            except ValueError:continue
+                            if not isinstance(item,dict):continue
+                            rid=item.get('id');title=item.get('thread_name')
+                            if isinstance(rid,str) and rid and isinstance(title,str) and title.strip():
+                                previous=titles.get(rid,{'kind':'会话'})
+                                titles[rid]={**previous,'title':title.strip()}
                 except OSError:stats['title_index_unavailable']+=1
             for key,item in titles.items():
                 title=item.get('title','')
@@ -326,18 +354,20 @@ class Engine:
             for row in [*rows,*legacy_rows]:
                 meta=titles.get(row['thread_id'],{'title':'会话 '+row['thread_id'][-8:],'kind':'会话'})
                 row['title']=meta['title'];row['kind']=meta['kind']
-            self.rows=rows; self.quota_rows=quota_rows; self.legacy_rows=legacy_rows; self.generation='v-'+hashlib.sha256(json.dumps([rows,quota_rows,legacy_rows],sort_keys=True).encode()).hexdigest()[:16]
-            self.status={'generation':self.generation,'updated_at':datetime.now(UTC).isoformat(),'record_count':len(rows),'file_count':len(paths),'first':rows[0]['timestamp'] if rows else None,'latest':rows[-1]['timestamp'] if rows else None,'conflicting_responses':len(conflicts),'unknown_model':sum(r['model']=='unknown' for r in rows),'unknown_effort':sum(r['effort']=='unknown' for r in rows),'index_coverage':index_coverage(self.root),'scan':dict(stats),'scan_seconds':round(time.monotonic()-began,3)}
+            generation='v-'+hashlib.sha256(json.dumps([rows,quota_rows,legacy_rows],sort_keys=True).encode()).hexdigest()[:16]
+            status={'generation':generation,'updated_at':datetime.now(UTC).isoformat(),'record_count':len(rows),'file_count':len(paths),'first':rows[0]['timestamp'] if rows else None,'latest':rows[-1]['timestamp'] if rows else None,'conflicting_responses':len(conflicts),'unknown_model':sum(r['model']=='unknown' for r in rows),'unknown_effort':sum(r['effort']=='unknown' for r in rows),'index_coverage':index_coverage(self.root),'scan':dict(stats),'scan_seconds':round(time.monotonic()-began,3)}
             # Identity the page reads to label this source and decide which controls apply.
-            self.status.update(provider=self.key,session_kind=self.session_kind,capabilities=list(self.capabilities))
-            self.status.update(legacy_interval_count=len(legacy_rows),legacy_estimated_tokens=sum(r['total_tokens'] for r in legacy_rows),legacy_conflicts=legacy_conflicts)
-            self.status.update(quota_record_count=len(quota_rows),quota_latest=quota_rows[-1]['timestamp'] if quota_rows else None,quota_conflicts=quota_conflicts)
-            self.status.update(quota_first=quota_rows[0]['timestamp'] if quota_rows else None,
+            status.update(provider=self.key,session_kind=self.session_kind,capabilities=list(self.capabilities))
+            status.update(legacy_interval_count=len(legacy_rows),legacy_estimated_tokens=sum(r['total_tokens'] for r in legacy_rows),legacy_conflicts=legacy_conflicts)
+            status.update(quota_record_count=len(quota_rows),quota_latest=quota_rows[-1]['timestamp'] if quota_rows else None,quota_conflicts=quota_conflicts)
+            status.update(quota_first=quota_rows[0]['timestamp'] if quota_rows else None,
                                compressed_file_count=sum(p.name.endswith('.jsonl.zst') for p in paths),zstd_available=bool(zstd_executable()),
                                legacy_only_files=len(legacy_only),
                                legacy_first=min((s['legacy_first'] for s in legacy_only if s.get('legacy_first')),default=None),
                                legacy_latest=max((s['legacy_latest'] for s in legacy_only if s.get('legacy_latest')),default=None))
-            return self.status.copy()
+            self.rows,self.quota_rows,self.legacy_rows=rows,quota_rows,legacy_rows
+            self.generation,self.status=generation,status
+            return status.copy()
 
     def snapshot(self):
         with self.lock:return {'status':self.status.copy(),'rows':list(self.rows),'quota_rows':list(self.quota_rows),'legacy_rows':list(self.legacy_rows)}
@@ -355,9 +385,21 @@ def make_bins(start,end,zone,gran):
         date=day+timedelta(days=d)
         for hour in range(0,24,hours):
             naive=datetime.combine(date,datetime.min.time()).replace(hour=hour)
-            for fold in [0,1]:
-                point=naive.replace(tzinfo=zone,fold=fold).astimezone(UTC)
-                if point.astimezone(zone).replace(tzinfo=None)==naive:boundaries.add(point)
+            candidates=sorted(naive.replace(tzinfo=zone,fold=fold).astimezone(UTC) for fold in (0,1))
+            valid=[point for point in candidates if point.astimezone(zone).replace(tzinfo=None)==naive]
+            if gran!='day':
+                boundaries.update(valid)
+            elif valid:
+                boundaries.add(valid[0])
+            elif candidates[-1].astimezone(zone).date()==date:
+                # Midnight can fall inside a gap. Find the first instant of
+                # this date, including jumps that began before midnight.
+                before,after=candidates
+                while (after-before).total_seconds()>1:
+                    middle=before+timedelta(seconds=int((after-before).total_seconds())//2)
+                    if middle.astimezone(zone).date()<date:before=middle
+                    else:after=middle
+                boundaries.add(after)
     points=sorted(boundaries);result=[]
     for a,b in zip(points,points[1:]):
         x=max(a,start);y=min(b,end)

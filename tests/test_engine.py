@@ -1,9 +1,9 @@
-import unittest,tempfile,json,hashlib
+import unittest,tempfile,json,hashlib,sqlite3
+from contextlib import closing
 from unittest.mock import patch
 from collections import Counter
 from pathlib import Path
-from datetime import datetime,timezone
-from backend.engine import Engine,QueryError,make_bins
+from backend.engine import Engine,make_bins
 from backend.legacy_reader import parse_minute,parse_zone
 
 def context(turn='t1',model='gpt-test',effort='high'):
@@ -21,6 +21,57 @@ class EngineTest(unittest.TestCase):
     def request(self,**kwargs):
         return {'start':'2026-10-23T01:30','end':'2026-10-26T12:00','timezone':'Asia/Shanghai','granularity':'6h','sessions':{'mode':'all','ids':[]},**kwargs}
     def query(self,**kwargs):return self.engine.query(self.request(**kwargs))
+    def test_malformed_title_rows_do_not_hide_valid_local_names(self):
+        self.write([context(),usage()])
+        with closing(sqlite3.connect(self.root/'state_5.sqlite')) as db, db:
+            db.execute('CREATE TABLE threads (id, title, source, rollout_path, tokens_used)')
+            db.executemany('INSERT INTO threads VALUES (?,?,?,?,?)',[
+                (None,None,None,None,None),('chat1',12,None,'absent',None),(56,'ignored',None,b'path',8)])
+        names=self.root/'session_index.jsonl'
+        names.write_bytes(b'null\n[1]\n\xff\n{"id":[],"thread_name":"ignored"}\n{"id":"chat1","thread_name":"Recovered name"}\n')
+        self.engine.refresh()
+        self.assertEqual(self.engine.rows[0]['title'],'Recovered name')
+        self.assertEqual(self.engine.status['index_coverage']['missing_log_files'],1)
+        self.assertEqual(self.engine.status['index_coverage']['missing_logs_with_nonzero_counter'],0)
+
+    def test_waiting_state_migrates_null_key_without_reparsing(self):
+        self.write([usage(turn=None),usage('known-turn-later',turn='waiting')])
+        self.engine.refresh()
+        def state_of(db):return json.loads(db.execute('SELECT state FROM files').fetchone()[0])
+        with closing(self.engine.connect()) as db, db:
+            current=state_of(db)
+            self.assertEqual(current['waiting'],{'waiting':['known-turn-later']})
+            current['parser_version']=8
+            current['waiting']['null']=['r1']
+            db.execute('UPDATE files SET state=?',(json.dumps(current),))
+        status=self.engine.refresh()
+        self.assertEqual(status['scan']['unchanged_files'],1)
+        with closing(self.engine.connect()) as db:
+            self.assertEqual(state_of(db)['waiting'],{'waiting':['known-turn-later']})
+
+    def test_midnight_dst_gap_keeps_separate_calendar_days(self):
+        zone=parse_zone('America/Havana')
+        bins=make_bins(parse_minute('2026-03-07 00:00',zone),parse_minute('2026-03-10 00:00',zone),zone,'day')
+        self.assertEqual([b['label'] for b in bins],['03/07','03/08','03/09'])
+        self.assertEqual([(b['end_ms']-b['start_ms'])//3600000 for b in bins],[24,23,24])
+        self.assertEqual(bins[1]['start'],'2026-03-08T01:00:00-04:00')
+        apia=parse_zone('Pacific/Apia')
+        dates=make_bins(parse_minute('2011-12-29 00:00',apia),parse_minute('2011-12-31 23:00',apia),apia,'day')
+        self.assertEqual([b['label'] for b in dates],['12/29','12/31'])
+
+    def test_status_keeps_previous_publication_until_new_summary_is_complete(self):
+        self.write([context(),usage()])
+        self.engine.refresh()
+        previous=self.engine.status
+        self.write([context(),usage(),usage('r2',tokens=200)])
+        def check_status():
+            self.assertIs(self.engine.status,previous)
+            self.assertEqual(self.engine.generation,previous['generation'])
+        with patch('backend.engine.zstd_executable',side_effect=check_status):
+            refreshed=self.engine.refresh()
+        self.assertEqual(refreshed['record_count'],2)
+        self.assertNotEqual(previous['generation'],refreshed['generation'])
+
     def test_boundaries_and_token_partition(self):
         self.write([context(),usage('before','2026-10-22T17:29:59.999Z'),usage(),usage('last','2026-10-26T03:59:59.999Z',tokens=200),usage('end','2026-10-26T04:00:00Z')]);self.engine.refresh();r=self.query()
         self.assertEqual(r['response_count'],2);self.assertEqual(r['totals']['total_tokens'],320)

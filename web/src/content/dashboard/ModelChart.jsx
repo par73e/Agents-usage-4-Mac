@@ -4,7 +4,7 @@ import { tokenSeries, cacheHitRate, cacheHitTooltipFields, orderedTooltipSeries,
 import { isUnknownModel, splitModelName, modelId } from "./models.js";
 import { exact, short, percent, roundCeiling } from "./format.js";
 import { rangeLabel } from "./time-format.js";
-import { axisName } from "./time-ticks.js";
+import { periodLabels } from "./time-ticks.js";
 
 // A model far below the common scale would be a flat line on it. From this
 // share of the tallest bar downwards a model gets a scale of its own.
@@ -29,12 +29,10 @@ function NameNote({ group, merge }) {
 // this model, or for every way of writing its name when those are merged.
 export const ModelChart = React.memo(function ModelChart({ group, result, provider, mode, axis, compact, merge, usageRows, ...sortableProps }) {
   const series = tokenSeries(mode, group.efforts, group.buckets);
-  const labelCounts = new Map();
-  for (const bin of result.bins) labelCounts.set(bin.label, (labelCounts.get(bin.label) || 0) + 1);
+  const periods = periodLabels(result.bins, result.timezone);
   const rows = group.buckets.map((bucket, index) => {
     const bin = result.bins[index];
-    const repeated = labelCounts.get(bin.label) > 1;
-    const data = { period: axisName(bin, result.timezone) + (repeated ? ` ${bin.offset}` : ""), range: rangeLabel(bin, result.timezone), start: bin.start, end: bin.end, total: bucket.responses ? bucket.tokens : null, responses: bucket.responses || null };
+    const data = { period: periods[index], range: rangeLabel(bin, result.timezone), start: bin.start, end: bin.end, total: bucket.responses ? bucket.tokens : null, responses: bucket.responses || null };
     for (const s of series) data[s.key] = bucket.responses ? mode === "effort" ? bucket.efforts[s.key] || 0 : bucket[s.key] || 0 : null;
     if (mode === "composition") data.cache_hit_rate = cacheHitRate(bucket.cached, bucket.tokens);
     return data;
@@ -44,6 +42,9 @@ export const ModelChart = React.memo(function ModelChart({ group, result, provid
   const scaleNote = axis === "independent" ? "独立纵轴" : shared ? "统一纵轴" : "自动独立纵轴";
   // A level under 0.05% of the whole reads as "0.0%" and is too thin to see.
   const legend = series.filter(s => mode !== "effort" || visibleShare(group.efforts[s.key], group.tokens));
+  const cached = group.cached || 0, uncached = group.uncached || 0;
+  const cacheKnown = cached + uncached > 0;
+  const hitRate = cacheKnown ? percent(cached, group.tokens) ?? "0.0" : null;
   const spec = barChartSpec({ presentation: "plot", category: "period", categoryTickLayout: result.bins.some(bin => bin.label.includes(":")) ? "time-date" : "default", tooltipLabelField: "range", value: "total", valueWidth: 72,
     domain: [0, roundCeiling(axis === "independent" || !shared ? Math.max(1, tallest) : result.scale)], grid: true, barCategoryGap: "25%", style: { thickness: 25, radius: 3 },
     series: series.map(s => ({ ...s, stackId: "tokens" })), labels: { value: false }, format: { maximumFractionDigits: 0 },
@@ -56,7 +57,13 @@ export const ModelChart = React.memo(function ModelChart({ group, result, provid
       scopeFilters={[{ label: "时间范围", value: `${result.start} 至 ${result.end}` }, { label: "时区", value: result.timezone }, { label: "模型", value: group.names.join("、") }]}
       headerControls={<div className="usage-model-total" data-reviewed-rows><strong title={exact(group.tokens)}>{short(group.tokens)}</strong><span>tokens</span><NameNote group={group} merge={merge} /></div>}
       renderPlot={plot => <>
-        <div className="usage-model-legend">{legend.map(s => <span key={s.key}><i style={{ background: s.color }} /><span>{s.label}</span>{mode === "effort" && <strong title={`${exact(group.efforts[s.key])} tokens`}>{percent(group.efforts[s.key], group.tokens) ?? "0.0"}%</strong>}</span>)}</div>
+        <div className="usage-model-head">
+          <div className="usage-model-legend">{legend.map(s => <span key={s.key}><i style={{ background: s.color }} /><span>{s.label}</span>{mode === "effort" && <strong title={`${exact(group.efforts[s.key])} tokens`}>{percent(group.efforts[s.key], group.tokens) ?? "0.0"}%</strong>}</span>)}</div>
+          {mode === "composition" && <span className={`usage-model-cache${cacheKnown ? "" : " is-unknown"}`} data-reviewed-rows
+            title={cacheKnown ? `命中缓存 ${exact(cached)} / 总计 ${exact(group.tokens)} tokens` : "所选时段记录未包含缓存明细"}>
+            缓存命中 <strong>{hitRate != null ? `${hitRate}%` : "未记录"}</strong>
+          </span>}
+        </div>
         <div className="usage-chart-plot">{plot}</div>
       </>}
     >

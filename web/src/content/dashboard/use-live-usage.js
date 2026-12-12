@@ -21,100 +21,85 @@ async function jsonRequest(path, options = {}, settle = false) {
   } finally { clearTimeout(timer); }
 }
 
-// Poll only lightweight status. Download reviewed rows atomically when their
-// generation changes; the chart and source inspector then see the same data.
+// Poll only lightweight status. Reviewed rows and their generation travel together.
 export function useLiveUsage(initialSnapshot, enabled) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [state, setState] = useState({ connected: false, busy: Boolean(enabled), quotaRefreshing: false, error: "", failures: {}, checkedAt: null });
-  // The newest snapshot this hook holds. It answers a caller that needs to know,
-  // once a sync is over, whether the rows it asked with are still the current ones.
   const latest = useRef(initialSnapshot);
   const currentGeneration = useRef(null), pending = useRef(null), mounted = useRef(false);
-  const pollTimer = useRef(0), pollAttempts = useRef(0);
-  const clearPoll = useCallback(() => {
-    if (pollTimer.current) { clearTimeout(pollTimer.current); pollTimer.current = 0; }
-    pollAttempts.current = 0;
-  }, []);
-  // Resolves with the newest snapshot once this sync, and any earlier one, is over.
-  const synchronize = useCallback(async (force = false) => {
-    if (!enabled) return;
-    if (force) clearPoll();
-    if (pending.current) {
-      await pending.current;
-      if (!force) return latest.current;
+  const revision = useRef(0), pollTimer = useRef(0), pollAttempts = useRef(0);
+  const stopTimer = useCallback(() => { clearTimeout(pollTimer.current); pollTimer.current = 0; }, []);
+
+  const synchronize = useCallback(async (operation = "status", provider = "antigravity") => {
+    if (!enabled || !mounted.current) return;
+    const explicit = operation !== "status";
+    if (!explicit && pending.current) return pending.current;
+    if (explicit) {
+      revision.current++;
+      pollAttempts.current = 0;
+    }
+    stopTimer();
+    const current = revision.current;
+    const active = () => mounted.current && revision.current === current;
+    if (explicit || !currentGeneration.current) {
+      setState(s => ({ ...s, busy: true, quotaRefreshing: operation === "quota", quotaPollingTimedOut: false }));
     }
     const request = (async () => {
-      if (mounted.current && (force || !currentGeneration.current)) setState(s => ({ ...s, busy: true }));
       try {
-        const status = await jsonRequest(force ? "/api/v1/index/refresh" : "/api/v1/status",
-          force ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" } : {}, force);
-        // Rows are read whenever they changed, after a scan that failed too. A
-        // source that could not be read holds the rows it last returned and the
-        // others hold their newest ones; keeping the old rows here would leave
-        // a refreshed source asking with an outdated identity and no charts.
+        const path = operation === "scan" ? "/api/v1/index/refresh" : operation === "quota" ? "/api/v1/quota/refresh" : "/api/v1/status";
+        const options = explicit ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(operation === "quota" ? { provider } : {}) } : {};
+        const status = await jsonRequest(path, options, operation === "scan");
+        if (!active()) return latest.current;
         if (status.generation !== currentGeneration.current) {
           const next = await jsonRequest("/api/v1/snapshot");
+          if (!active()) return latest.current;
           if (next.id !== initialSnapshot.id || !generation(next) || !Array.isArray(next.queries?.usage?.rows))
-            throw new Error("本机数据版本不完整，稍后自动重试");
-          if (mounted.current) {
-            currentGeneration.current = generation(next);
-            latest.current = next;
-            setSnapshot(next);
-          }
+            throw new Error("本机数据版本不完整");
+          currentGeneration.current = generation(next);
+          latest.current = next;
+          setSnapshot(next);
         }
-        if (status.refresh_error)
-          throw Object.assign(new Error(status.refresh_error), { failures: status.refresh_failures || {} });
         const quotaBusy = Boolean(status.quota_refreshing);
-        if (mounted.current) {
-          setState({ connected: true, busy: quotaBusy, quotaRefreshing: quotaBusy, error: "", failures: {}, checkedAt: status.checked_at, interval: status.poll_interval });
-          if (quotaBusy && pollAttempts.current < 30) {
-            pollAttempts.current += 1;
-            pollTimer.current = setTimeout(() => { pollTimer.current = 0; void synchronize(false); }, 650);
-          } else {
-            clearPoll();
-          }
+        if (!quotaBusy) pollAttempts.current = 0;
+        const keepPolling = quotaBusy && pollAttempts.current < 30;
+        setState({ connected: true, busy: keepPolling, quotaRefreshing: keepPolling, quotaPollingTimedOut: quotaBusy && !keepPolling,
+          error: status.refresh_error || "", failures: status.refresh_failures || {}, checkedAt: status.checked_at, providers: status.providers });
+        if (keepPolling) {
+          pollAttempts.current++;
+          pollTimer.current = setTimeout(() => {
+            pollTimer.current = 0;
+            if (active()) void synchronize();
+          }, 650);
         }
       } catch (error) {
-        clearPoll();
-        if (mounted.current) setState(s => ({ ...s, connected: false, busy: false, quotaRefreshing: false, failures: error.failures || {},
-          error: error.name === "AbortError" ? "本机服务响应超时" : error.message }));
+        if (active()) {
+          stopTimer();
+          setState(s => ({ ...s, connected: false, busy: false, quotaRefreshing: false, quotaPollingTimedOut: false, failures: {},
+            error: error.name === "AbortError" ? "本机服务响应超时" : error.message }));
+        }
       }
       return latest.current;
     })();
     pending.current = request;
     try { return await request; } finally { if (pending.current === request) pending.current = null; }
-  }, [enabled, initialSnapshot.id, clearPoll]);
+  }, [enabled, initialSnapshot.id, stopTimer]);
 
   useEffect(() => {
     if (!enabled) return;
     mounted.current = true;
     void synchronize();
-    return () => { mounted.current = false; clearPoll(); };
-  }, [enabled, synchronize, clearPoll]);
+    return () => {
+      mounted.current = false;
+      revision.current++;
+      pending.current = null;
+      pollAttempts.current = 0;
+      stopTimer();
+    };
+  }, [enabled, synchronize, stopTimer]);
 
-  const refresh = useCallback(() => synchronize(true), [synchronize]);
-  const reconcile = useCallback(() => synchronize(false), [synchronize]);
-  const refreshQuota = useCallback(async (provider = "antigravity") => {
-    if (!enabled) return;
-    clearPoll();
-    if (mounted.current) setState(s => ({ ...s, busy: true, quotaRefreshing: true }));
-    try {
-      const status = await jsonRequest("/api/v1/quota/refresh", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }),
-      });
-      if (!mounted.current) return;
-      const quotaBusy = Boolean(status.quota_refreshing);
-      setState(s => ({ ...s, connected: true, busy: quotaBusy, quotaRefreshing: quotaBusy, error: "" }));
-      if (quotaBusy) {
-        pollAttempts.current = 1;
-        pollTimer.current = setTimeout(() => { pollTimer.current = 0; void synchronize(false); }, 650);
-      } else {
-        void synchronize(false);
-      }
-    } catch {
-      if (mounted.current) setState(s => ({ ...s, busy: false, quotaRefreshing: false }));
-    }
-  }, [enabled, clearPoll, synchronize]);
+  const refresh = useCallback(() => synchronize("scan"), [synchronize]);
+  const reconcile = useCallback(() => synchronize(), [synchronize]);
+  const refreshQuota = useCallback(provider => synchronize("quota", provider), [synchronize]);
   const control = useMemo(() => enabled ? { ...state, refresh, reconcile, refreshQuota } : undefined, [enabled, state, refresh, reconcile, refreshQuota]);
   return { snapshot, control };
 }

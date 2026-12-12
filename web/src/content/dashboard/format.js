@@ -55,11 +55,6 @@ export function dayTime(value, timezone) {
   return `${Number(p.month)}/${Number(p.day)} ${p.hour}:${p.minute}`;
 }
 
-// "2026/11/25 18:09:12" in the zone.
-export function fullTime(value, timezone) {
-  return new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date(value));
-}
-
 // How many whole days a moment lies in the past, rounded down; negative for the future.
 export const daysAgo = (then, now = Date.now()) => Math.floor((now - then) / 86400000);
 

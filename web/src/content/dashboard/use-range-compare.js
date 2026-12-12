@@ -38,8 +38,7 @@ export function usePreviousPeriod({ provider, generation, applied, includeCompac
 export function useAgentModels({ applied, indexes, reconcile, refreshKey, codexCompaction }) {
   const [state, setState] = useState({ status: "loading", by: {} });
   const request = useRef(0);
-  const key = JSON.stringify([applied.start, applied.end, applied.timezone, refreshKey, ...PROVIDERS.map(provider => indexes[provider.key]?.generation ?? null)]);
-  const compaction = useRef(codexCompaction); compaction.current = codexCompaction;
+  const key = JSON.stringify([applied.start, applied.end, applied.timezone, refreshKey, codexCompaction, ...PROVIDERS.map(provider => indexes[provider.key]?.generation ?? null)]);
   const ask = useRef(reconcile); ask.current = reconcile;
   useEffect(() => {
     const current = ++request.current;
@@ -50,7 +49,7 @@ export function useAgentModels({ applied, indexes, reconcile, refreshKey, codexC
         if (!index?.generation || index.record_count === 0) return [provider.key, { status: "empty" }];
         try {
           const data = await post("/api/v1/query", { provider: provider.key, generation: index.generation, start: applied.start, end: applied.end,
-            timezone: applied.timezone, granularity: "day", include_compaction: provider.key === "codex" ? compaction.current : true, sessions: { mode: "all" } });
+            timezone: applied.timezone, granularity: "day", include_compaction: provider.key === "codex" ? codexCompaction : true, sessions: { mode: "all" } });
           return [provider.key, { status: "ready", models: data.models.map(({ name, tokens, responses }) => ({ name, tokens, responses })) }];
         } catch (error) {
           if (String(error.message).includes("重新载入") && ask.current) {

@@ -35,16 +35,26 @@ function addBuckets(a, b) {
     efforts: addCounts(a.efforts, b.efforts) };
 }
 
+function compositionTotals(model) {
+  const totals = {};
+  for (const field of ["cached", "uncached", "cache_unknown", "output"]) {
+    totals[field] = model[field] ?? (model.buckets || []).reduce((sum, bucket) => sum + (bucket[field] || 0), 0);
+  }
+  return totals;
+}
+
 // One chart's worth of rows is kept; the response lists of its parts are joined.
 // Bins always come in the same order and count.
 export function groupModels(models, merge = true) {
   const groups = new Map();
   for (const model of models) {
     const key = merge ? modelKey(model.name) : String(model.name);
+    const parts = compositionTotals(model);
     const group = groups.get(key);
-    if (!group) { groups.set(key, { key, title: modelTitle(model.name, merge), names: [model.name], ...model }); continue; }
+    if (!group) { groups.set(key, { key, title: modelTitle(model.name, merge), names: [model.name], ...model, ...parts }); continue; }
     group.names.push(model.name);
-    for (const field of ["tokens", "responses", "cached", "uncached", "cache_unknown", "output"]) group[field] = (group[field] || 0) + (model[field] || 0);
+    for (const field of ["tokens", "responses"]) group[field] = (group[field] || 0) + (model[field] || 0);
+    for (const field of ["cached", "uncached", "cache_unknown", "output"]) group[field] = (group[field] || 0) + parts[field];
     group.response_ids = [...group.response_ids, ...model.response_ids];
     group.efforts = addCounts(group.efforts, model.efforts);
     group.buckets = group.buckets.map((bucket, index) => addBuckets(bucket, model.buckets[index]));

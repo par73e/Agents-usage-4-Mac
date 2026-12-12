@@ -2,6 +2,7 @@ import hashlib
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -79,6 +80,22 @@ class SharedQueryTest(unittest.TestCase):
         self.assertEqual((options['a']['first'],options['a']['latest']),('2026-11-20T04:00:00+00:00','2026-11-21T04:00:00+00:00'))
         self.assertEqual(options['b']['kind'],'任务')
 
+    def test_zero_responses_are_excluded_even_in_a_selected_session(self):
+        rows=[response('used','2026-11-20T04:00:00Z'),
+              response('zero','2026-11-20T05:00:00Z',model='empty-model',total_tokens=0)]
+        result=queried(rows,sessions={'mode':'explicit','ids':['s1']})
+        self.assertEqual(result['options'][0]['responses'],1)
+        self.assertEqual(result['response_count'],1)
+        self.assertEqual(sum(bucket['responses'] for bucket in result['total_buckets']),1)
+        self.assertEqual([model['name'] for model in result['models']],['m1'])
+
+    def test_session_endpoints_use_time_order_even_with_different_iso_offsets(self):
+        earlier='2026-11-20T09:00:00+08:00'
+        later='2026-11-20T02:00:00+00:00'
+        rows=[response('earlier',earlier,timestamp=earlier),response('later',later,timestamp=later)]
+        item=queried(rows)['options'][0]
+        self.assertEqual((item['first'],item['latest']),(earlier,later))
+
     def test_compaction_switch_removes_identified_calls(self):
         rows=[response('plain','2026-11-20T04:00:00Z',thread_id='a'),response('pack','2026-11-20T04:10:00Z',thread_id='a',compaction=True),
               response('only','2026-11-20T04:20:00Z',thread_id='b',compaction=True)]
@@ -144,6 +161,25 @@ class ClaudeCodeTest(unittest.TestCase):
         # Writing to the cache is not a cache hit.
         self.assertEqual((rows['msg_2']['input_tokens'],rows['msg_2']['cached_input_tokens'],rows['msg_2']['effort']),(105,0,'xhigh'))
 
+    def test_new_parent_title_does_not_mutate_cached_rows_or_old_snapshot(self):
+        self.project.mkdir(parents=True)
+        parent=self.project/'session-a.jsonl'
+        sub=self.project/'session-a/subagents/agent-a.jsonl'
+        sub.parent.mkdir(parents=True)
+        sub.write_text(json.dumps(assistant('child','2026-11-20T04:00:00Z'))+'\n')
+        parent.write_text(json.dumps({'type':'custom-title','customTitle':'Old name'})+'\n')
+        provider=claude.Provider(self.root)
+        provider.refresh()
+        before=provider.snapshot()
+        parent.write_text(json.dumps({'type':'custom-title','customTitle':'New name longer'})+'\n')
+        provider.refresh()
+        self.assertEqual(before['rows'][0]['title'],'Old name · 子代理')
+        self.assertEqual(provider.rows[0]['title'],'New name longer · 子代理')
+        sub.unlink()
+        provider.refresh()
+        self.assertNotIn(str(sub),provider.files.entries)
+        self.assertEqual(provider.rows,[])
+
     def test_titles_come_from_title_records_and_subagents_follow_their_session(self):
         self.build();rows=self.rows()
         self.assertEqual((rows['msg_1']['title'],rows['msg_1']['kind'],rows['msg_1']['project']),('Renamed by user','会话','app'))
@@ -204,6 +240,77 @@ class AntigravityTest(unittest.TestCase):
 
     def write(self,relative,data):
         path=self.root/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps(data));return path
+
+    def test_bad_ledger_timestamps_leave_good_records_readable(self):
+        records=[entry(str(i),at) for i,at in enumerate((float('nan'),float('inf'),1e30,10**400,1795000000000))]
+        self.write('ledger/account/task.json',{'account':'account','records':records})
+        provider=antigravity.Provider(self.root/'ledger')
+        provider.refresh()
+        self.assertEqual([row['response_id'] for row in provider.rows],['4'])
+
+    def test_relative_title_path_recovers_when_the_store_appears(self):
+        import os
+        database=self.root/'titles.db'
+        titles=antigravity.Titles(os.path.relpath(database))
+        self.assertEqual(titles.read(),{})
+        from contextlib import closing
+        with closing(sqlite3.connect(database)) as store, store:
+            store.execute('CREATE TABLE conversation_summaries (conversation_id, title, parent_conversation_id)')
+            store.execute("INSERT INTO conversation_summaries VALUES ('a','A title',NULL)")
+        key=hashlib.sha256(b'a').hexdigest()
+        self.assertEqual(titles.read(),{key:('A title',None)})
+        database.unlink()
+        self.assertEqual(titles.read(),{key:('A title',None)})
+
+    def test_cli_formats_offset_responses_and_their_fallback_keys_in_utc(self):
+        path=self.root/'transcript.jsonl'
+        path.write_text(reply(None,'2026-11-20T09:00:00+08:00',model='gemini-4-hydrogen-TIERED-XHIGH')+'\n'
+                        +reply(None,'2026-11-20T01:00:00Z',model='gemini-4-hydrogen-TIERED-XHIGH')+'\n')
+        provider=antigravity.Provider(self.root/'ledger')
+        [row]=provider._read_cli(path,'cli-test')['rows']
+        self.assertEqual((row['timestamp'],row['model'],row['effort']),('2026-11-20T01:00:00+00:00','Gemini 4 Hydrogen','xhigh'))
+        self.assertEqual(antigravity.model_label('gemini-4-hydrogen-TIERED-XHIGH'),'Gemini 4 Hydrogen (XHigh)')
+
+    def test_quota_write_failure_keeps_observation_and_retries_it(self):
+        sample={'command':{'data':{'groups':[{'name':'Gemini','buckets':[{'id':'gemini','window':'5h','remaining_fraction':0.5}]}]}}}
+        observed=antigravity.parse_agy_usage(sample,datetime(2026,11,24,tzinfo=timezone.utc))
+        database=self.root/'quota.sqlite'
+        provider=antigravity.Provider(self.root/'ledger',database=database,quota_fetcher=lambda:observed)
+        connect=sqlite3.connect
+        with patch('backend.providers.antigravity.sqlite3.connect',side_effect=[sqlite3.OperationalError('database is locked'),connect(database)]):
+            status=provider.refresh()
+        self.assertEqual(provider.quota_rows,observed)
+        self.assertEqual(status['scan']['quota_pending_count'],1)
+        self.assertIn('locked',status['scan']['quota_store_error'])
+        provider.quota_fetcher=lambda:[]
+        status=provider.refresh()
+        self.assertNotIn('quota_store_error',status['scan'])
+        self.assertEqual(status['scan']['quota_pending_count'],0)
+        reopened=antigravity.Provider(self.root/'ledger',database=database,quota_fetcher=None)
+        reopened.refresh()
+        self.assertEqual(reopened.quota_rows,observed)
+
+    def test_quota_worker_clears_busy_after_an_unexpected_failure(self):
+        entered=threading.Event();release=threading.Event()
+        def broken_apply(*args):
+            entered.set()
+            if not release.wait(3):raise AssertionError('test did not release worker')
+            raise OSError('storage interrupted')
+        provider=antigravity.Provider(self.root/'ledger',quota_fetcher=lambda:[])
+        with patch.object(provider,'_apply_quota',side_effect=broken_apply):
+            self.assertTrue(provider.start_quota_refresh())
+            try:
+                self.assertTrue(entered.wait(3))
+                worker=provider._quota_thread
+                self.assertTrue(provider.start_quota_refresh())
+                self.assertIs(provider._quota_thread,worker)
+            finally:
+                release.set()
+            worker.join(3)
+        self.assertIsNone(provider._quota_thread)
+        self.assertFalse(provider.quota_refreshing)
+        self.assertFalse(provider.status['quota_refreshing'])
+        self.assertEqual(provider.status['scan']['quota_fetch_error'],'storage interrupted')
 
     def test_label_splits_only_into_a_known_effort(self):
         self.assertEqual(antigravity.split_label('Gemini 4 Hydrogen (XHigh)'),('Gemini 4 Hydrogen','xhigh'))
@@ -388,7 +495,6 @@ class AntigravityTest(unittest.TestCase):
         self.assertEqual(len(restarted.query(RANGE)['quota']['windows']),3)
 
         # Non-blocking refresh returns immediately with stored rows while live quota runs in background.
-        import threading
         gate=threading.Event()
         t2=datetime(2026,11,24,11,0,0,tzinfo=timezone.utc)
         def slow_fetch():
@@ -399,8 +505,9 @@ class AntigravityTest(unittest.TestCase):
         self.assertTrue(status['quota_refreshing'])
         self.assertEqual(status['quota_record_count'],3)
         before_gen=bg.generation
+        worker=bg._quota_thread
         gate.set()
-        bg._quota_thread.join(timeout=5)
+        worker.join(timeout=5)
         self.assertFalse(bg.quota_refreshing)
         self.assertEqual(bg.status['quota_record_count'],6)
         self.assertNotEqual(bg.generation,before_gen)
@@ -409,12 +516,48 @@ class AntigravityTest(unittest.TestCase):
 class RegistryTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
+        titles=patch.object(antigravity,'DEFAULT_TITLES',self.root/'no-titles.db');titles.start();self.addCleanup(titles.stop)
         no_quota=patch.object(antigravity,'DEFAULT_QUOTA_FETCHER',None);no_quota.start();self.addCleanup(no_quota.stop)
         (self.root/'codex/sessions').mkdir(parents=True)
         (self.root/'codex/sessions/one.jsonl').write_text(json.dumps(context())+'\n'+json.dumps(usage())+'\n')
         (self.root/'claude').mkdir();(self.root/'pulse/acct').mkdir(parents=True)
         self.registry=ProviderRegistry(self.root/'codex',self.root/'index.sqlite',self.root/'claude',self.root/'pulse',self.root/'pulse-cli')
         self.registry.refresh()
+
+    def test_snapshot_keeps_the_generation_captured_with_its_provider_rows(self):
+        provider=self.registry.engine('antigravity')
+        before=self.registry.generation
+        capture=provider.snapshot
+        def changed_after_capture():
+            old=capture()
+            (self.root/'pulse/acct/task.json').write_text(json.dumps({'records':[entry('new',1795000000000)]}))
+            provider.refresh()
+            return old
+        sync=LogSync(self.registry)
+        with patch.object(provider,'snapshot',side_effect=changed_after_capture):
+            old=sync.snapshot()
+        state=old['queries']['index_state']['rows'][0]
+        self.assertEqual(state['generation'],before)
+        self.assertEqual(sync.cached_generation,before)
+        self.assertEqual(old['queries']['antigravity_usage']['rows'],[])
+        new=sync.snapshot()
+        self.assertNotEqual(new['queries']['index_state']['rows'][0]['generation'],before)
+        self.assertEqual(len(new['queries']['antigravity_usage']['rows']),1)
+
+    def test_registry_status_does_not_wait_for_the_scanning_provider_lock(self):
+        provider=self.registry.engine('codex')
+        done=threading.Event();statuses=[]
+        def status():
+            statuses.append(LogSync(self.registry).status())
+            done.set()
+        worker=threading.Thread(target=status)
+        with provider.lock:
+            worker.start()
+            completed_while_locked=done.wait(1)
+        worker.join(2)
+        self.assertTrue(completed_while_locked)
+        self.assertEqual(statuses[0]['providers']['codex']['generation'],provider.generation)
+        self.assertEqual(statuses[0]['generation'],self.registry.generation)
 
     def test_identity_follows_any_single_source(self):
         before=self.registry.generation

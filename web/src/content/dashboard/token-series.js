@@ -1,7 +1,7 @@
-export const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "unknown"];
-export const E_LABEL = { none: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max", ultra: "ultra", unknown: "未知强度" };
-export const E_COLORS = { none: "var(--effort-none)", minimal: "var(--effort-minimal)", low: "var(--effort-low)", medium: "var(--effort-medium)", high: "var(--effort-high)", xhigh: "var(--effort-xhigh)", max: "var(--effort-max)", ultra: "var(--effort-ultra)", unknown: "var(--chart-8)" };
-export const C_SERIES = [{ key: "cached", label: "输入 · 命中缓存", color: "var(--token-cached)" }, { key: "uncached", label: "输入 · 未命中缓存", color: "var(--token-uncached)" }, { key: "output", label: "输出", color: "var(--token-output)" }];
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "unknown"];
+const E_LABEL = { none: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max", ultra: "ultra", unknown: "未知强度" };
+const E_COLORS = { none: "var(--effort-none)", minimal: "var(--effort-minimal)", low: "var(--effort-low)", medium: "var(--effort-medium)", high: "var(--effort-high)", xhigh: "var(--effort-xhigh)", max: "var(--effort-max)", ultra: "var(--effort-ultra)", unknown: "var(--chart-8)" };
+const C_SERIES = [{ key: "cached", label: "输入 · 命中缓存", color: "var(--token-cached)" }, { key: "uncached", label: "输入 · 未命中缓存", color: "var(--token-uncached)" }, { key: "output", label: "输出", color: "var(--token-output)" }];
 
 // Whether a part deserves a legend line: under 0.05% of the whole it reads as
 // "0.0%" and is too thin to see in a bar.

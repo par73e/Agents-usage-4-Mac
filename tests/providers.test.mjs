@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PROVIDERS, providerByKey, isProvider, parseStored, validSelection, recordsEffort, initialView, providerIndexes, quotaAvailable, compactionAvailable,
+import { PROVIDERS, providerByKey, isProvider, parseStored, validSelection, recordsEffort, initialView, providerIndexes, hasNoRecords, withLiveQuotaDiagnostics, quotaAvailable, compactionAvailable,
   coverageNotes, spanLabel, sessionMeta, searchableText, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText } from '../web/src/content/dashboard/providers.js';
 import { rangeError } from '../web/src/content/dashboard/date-range.js';
 
@@ -219,4 +219,22 @@ test('a sync that could not reach the service keeps the earlier data for every p
   assert.equal(syncFailureText('Failed to fetch',undefined),'同步中断：Failed to fetch。仍显示最近一次成功读取的数据，请手动重试。');
   // A missing list is treated as an empty one.
   assert.equal(syncFailureText('x',null),syncFailureText('x',{}));
+});
+
+
+test('legacy-only and quota-only providers still have queryable dashboard data',()=>{
+  assert.equal(hasNoRecords({record_count:0}),true);
+  assert.equal(hasNoRecords({record_count:0,legacy_interval_count:2,quota_record_count:0}),false);
+  assert.equal(hasNoRecords({record_count:0,legacy_interval_count:0,quota_record_count:2}),false);
+  assert.equal(hasNoRecords({record_count:3}),false);
+});
+
+test('live quota diagnostics update and clear independently of the reviewed generation',()=>{
+  const snapshot={generation:'a1',record_count:8,scan:{cli_tasks:2}};
+  const failed=withLiveQuotaDiagnostics(snapshot,{generation:'a1',scan:{quota_fetch_error:'offline',quota_store_error:'busy',quota_pending_count:1}});
+  assert.deepEqual(failed.scan,{cli_tasks:2,quota_fetch_error:'offline',quota_store_error:'busy',quota_pending_count:1});
+  const cleared=withLiveQuotaDiagnostics(failed,{generation:'a1',scan:{quota_pending_count:0,cli_tasks:99}});
+  assert.deepEqual(cleared.scan,{cli_tasks:2,quota_pending_count:0});
+  assert.equal(cleared.generation,'a1');
+  assert.deepEqual(snapshot.scan,{cli_tasks:2});
 });

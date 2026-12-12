@@ -4,7 +4,7 @@ const cell = value => {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
-export const toCsv = (header, rows) => "\uFEFF" + [header, ...rows].map(row => row.map(cell).join(",")).join("\r\n");
+const toCsv = (header, rows) => "\uFEFF" + [header, ...rows].map(row => row.map(cell).join(",")).join("\r\n");
 
 // The file is offered for download under `name`; the name gets the moment, so
 // two exports do not overwrite each other.

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {totalBreakdown, tokenSeries, orderedTooltipSeries} from '../web/src/content/dashboard/token-series.js';
 import {buildChartView} from '../web/src/content/dashboard/chart-view.js';
+import {groupModels} from '../web/src/content/dashboard/models.js';
 function fixture(){
   const buckets=[{id:'a',tokens:110,responses:1,efforts:{medium:110},cached:70,uncached:30,output:10,cache_unknown:0},{id:'b',tokens:55,responses:1,efforts:{high:55},cached:0,uncached:0,output:5,cache_unknown:50}];
   return {bins:[{id:'a',start_ms:0,end_ms:100},{id:'b',start_ms:100,end_ms:200}],models:[{name:'one',efforts:{medium:110,high:55},buckets,response_ids:[]},{name:'two',efforts:{medium:110,high:55},buckets,response_ids:[]}],total_buckets:[{id:'a',tokens:240,recorded:220,estimated:20,responses:2},{id:'b',tokens:120,recorded:110,estimated:10,responses:2}],totals:{total_tokens:360,recorded_tokens:330,estimated_tokens:30}};
@@ -43,4 +44,43 @@ test('the tooltip names each series exactly as the legend does',()=>{
   assert.deepEqual(orderedTooltipSeries('effort',sparse),sparse);
   const composition=tokenSeries('composition',{},[]);
   assert.equal(orderedTooltipSeries('composition',composition),composition);
+});
+
+
+test('totals and cache knowledge stay on the full response range when zoomed to an empty bucket',()=>{
+  const result=fixture();
+  result.response_count=4;
+  result.bins.push({id:'empty',start_ms:200,end_ms:300});
+  result.total_buckets.push({id:'empty',tokens:0,recorded:0,estimated:0,responses:0});
+  for (const model of result.models) model.buckets.push({id:'empty',tokens:0,cached:0,uncached:0,efforts:{}});
+  const full=buildChartView(result,[0,2]);
+  const zoomed=buildChartView(result,[2,2]);
+  assert.deepEqual(full.rangeCache,{cached:140,known:true});
+  assert.deepEqual(zoomed.rangeCache,full.rangeCache);
+  assert.equal(zoomed.totals.recorded_tokens,330);
+  assert.equal(zoomed.response_count,4);
+  assert.equal(totalBreakdown(zoomed,'composition').buckets[0].cached,0);
+});
+test('per-model full-range cache totals survive zoom and merge across model writings',()=>{
+  const b0={id:'a',tokens:100,responses:1,efforts:{medium:100},cached:80,uncached:10,output:10,cache_unknown:0};
+  const b1={id:'b',tokens:0,responses:0,efforts:{},cached:0,uncached:0,output:0,cache_unknown:0};
+  const result={
+    timezone:'UTC',
+    bins:[{id:'a',start_ms:0,end_ms:3600000},{id:'b',start_ms:3600000,end_ms:7200000}],
+    models:[
+      {name:'codex/gpt-6.2-sol',tokens:100,responses:1,efforts:{medium:100},buckets:[b0,b1],response_ids:['r1']},
+      {name:'gpt-6.2-sol',tokens:200,responses:2,efforts:{medium:200},buckets:[{...b0,tokens:200,responses:2,cached:150,uncached:30,output:20},b1],response_ids:['r2','r3']},
+    ],
+    total_buckets:[{id:'a',tokens:300,recorded:300,estimated:0,responses:3},{id:'b',tokens:0,recorded:0,estimated:0,responses:0}],
+    totals:{total_tokens:300,recorded_tokens:300,estimated_tokens:0},
+  };
+  const zoomed=buildChartView(result,[1,1]);
+  assert.equal(zoomed.models[0].cached,80);
+  assert.equal(zoomed.models[0].uncached,10);
+  assert.equal(zoomed.models[0].buckets[0].cached,0);
+  const merged=groupModels(zoomed.models,true);
+  assert.equal(merged.length,1);
+  assert.equal(merged[0].cached,230);
+  assert.equal(merged[0].uncached,40);
+  assert.equal(merged[0].output,30);
 });

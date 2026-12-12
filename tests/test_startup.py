@@ -5,9 +5,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
-from backend.app import LEGACY_TITLE, SNAPSHOT_ID, export_snapshot, find_dashboard_builder, build_dashboard, remove_finder_settings
+from unittest.mock import Mock, patch
+from backend.app import LEGACY_TITLE, SNAPSHOT_ID, LogSync, build_dashboard, export_snapshot, find_dashboard_builder, main, remove_finder_settings
 from backend.engine import Engine
+from backend.providers import antigravity
+from backend.registry import ProviderRegistry, RefreshFailed
 from test_engine import context, usage
 
 
@@ -84,3 +86,41 @@ class StartupTest(unittest.TestCase):
                 patch('backend.app.subprocess.run',side_effect=run),contextlib.redirect_stdout(io.StringIO()) as said:
             build_dashboard(None)
         self.assertEqual(seen,{'left':[]});self.assertIn('web/src/.DS_Store',said.getvalue())
+
+    def test_partial_cold_start_serves_healthy_sources_and_exposes_failures(self):
+        root=self.cache
+        with patch.object(antigravity,'DEFAULT_TITLES',root/'no-titles'),patch.object(antigravity,'DEFAULT_QUOTA_FETCHER',None):
+            registry=ProviderRegistry(root/'codex',root/'index.sqlite',root/'claude',root/'pulse',root/'cli')
+            sync=LogSync(registry)
+            server=Mock(sync=sync)
+            def inspect_startup(engine):
+                snapshot=export_snapshot(engine)
+                index=json.loads(snapshot['queries']['index_state']['rows'][0]['status_json'])
+                self.assertEqual(index['providers']['codex']['record_count'],0)
+                self.assertIsNone(index['providers']['codex']['updated_at'])
+                self.assertTrue(index['providers']['claude']['generation'])
+                self.assertEqual(sync.status()['refresh_failures'],{'codex':'index unavailable'})
+            with patch.object(registry.engine('codex'),'refresh',side_effect=OSError('index unavailable')):
+                with patch('backend.app.ProviderRegistry',return_value=registry),patch('backend.app.Server',return_value=server), \
+                        patch('backend.app.build_dashboard',side_effect=inspect_startup) as build, \
+                        patch('sys.argv',['app']),contextlib.redirect_stdout(io.StringIO()):
+                    main()
+                build.assert_called_once_with(registry)
+                server.serve_forever.assert_called_once()
+                server.server_close.assert_called_once()
+                with patch('backend.app.ProviderRegistry',return_value=registry),patch('backend.app.Server') as bind, \
+                        patch('sys.argv',['app','--prepare-only']):
+                    with self.assertRaises(RefreshFailed):main()
+                bind.assert_not_called()
+
+    def test_startup_closes_bound_server_when_build_raises(self):
+        registry=Mock()
+        registry.refresh.return_value={'codex':{'record_count':0}}
+        server=Mock()
+        with patch('backend.app.ProviderRegistry',return_value=registry),patch('backend.app.Server',return_value=server), \
+                patch('backend.app.build_dashboard',side_effect=OSError('build interrupted')), \
+                patch('sys.argv',['app']),contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(OSError,'build interrupted'):main()
+        server.serve_forever.assert_not_called()
+        server.sync.stop.assert_called_once()
+        server.server_close.assert_called_once()

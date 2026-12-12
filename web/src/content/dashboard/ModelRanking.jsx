@@ -13,7 +13,7 @@ const SHOWN = 3;
 // SHOWN rows; the rest wait behind "展开其余 N 条". When agents are combined,
 // its bar is split by agent, each in its own colour, and a bar of every agent's
 // share of the range stands above the list.
-export function ModelRanking({ state, provider, applied, merge, onMergeChange, currentModelKeys = null, onJumpModel = null, onSelectProvider = null }) {
+export function ModelRanking({ state, provider, merge, onMergeChange, currentModelKeys = null, onJumpModel = null, onSelectProvider = null }) {
   const [scope, setScope] = useState(() => { try { return localStorage.getItem("codex-usage:rank-scope:" + provider.key) === "all" ? "all" : "current"; } catch { return "current"; } });
   const [all, setAll] = useState(false);
   useEffect(() => { try { localStorage.setItem("codex-usage:rank-scope:" + provider.key, scope); } catch {} }, [provider.key, scope]);

@@ -6,7 +6,7 @@ import { changePercent } from "./range-compare.js";
 import { downloadCsv } from "./csv.js";
 import { formatTime, rangeLabel } from "./time-format.js";
 import { UsageTable } from "./UsageTable.jsx";
-import { axisName } from "./time-ticks.js";
+import { periodLabels } from "./time-ticks.js";
 
 function LegacyTable({ result, queryId }) {
   const rows = useMemo(() => result.legacy_intervals.map(row => ({
@@ -27,14 +27,15 @@ function LegacyTable({ result, queryId }) {
 export const TotalUsageChart = React.memo(function TotalUsageChart({ result, quiet, mode, provider, comparison, onTrimRange }) {
   const [tableOpen, setTableOpen] = useState(false), [legacyOpen, setLegacyOpen] = useState(false);
   const { efforts, buckets, series } = useMemo(() => totalBreakdown(result, mode), [result, mode]);
+  const periods = useMemo(() => periodLabels(result.bins, result.timezone), [result.bins, result.timezone]);
   const rows = useMemo(() => buckets.map((bucket, index) => {
     const bin = result.bins[index];
-    const row = { period: axisName(bin, result.timezone), range: rangeLabel(bin, result.timezone),
+    const row = { period: periods[index], range: rangeLabel(bin, result.timezone),
       total: bucket.tokens || null, recorded: bucket.tokens ? bucket.recorded : null, estimated: bucket.tokens ? bucket.estimated : null };
     for (const s of series) row[s.key] = bucket.tokens ? s.key === "estimated" ? bucket.estimated : mode === "effort" ? bucket.efforts[s.key] || 0 : bucket[s.key] || 0 : null;
     if (mode === "composition") row.cache_hit_rate = cacheHitRate(bucket.cached, bucket.tokens);
     return row;
-  }), [buckets, series, mode, result.bins, result.timezone]);
+  }), [buckets, series, mode, result.bins, result.timezone, periods]);
   const hasLegacy = Boolean(provider.legacyQuery);
   const sourceRowsByQuery = useMemo(() => {
     const ids = new Set(result.models.flatMap(model => model.response_ids));
@@ -44,14 +45,8 @@ export const TotalUsageChart = React.memo(function TotalUsageChart({ result, qui
   }, [provider, hasLegacy, result.models, result.evidenceRows, result.legacy_intervals, result.legacyEvidenceRows]);
   const noun = provider.noun;
   const total = result.totals.total_tokens, responses = result.response_count, estimated = result.totals.estimated_tokens || 0;
-  // Cache hit over the whole range: cached input over all tokens, where the
-  // source says which input was cached.
-  const cached = buckets.reduce((sum, bucket) => sum + bucket.cached, 0);
-  // Both figures below describe responses, so both are taken over the responses
-  // alone. Use from old logs is an estimate that names neither a response nor
-  // what was cached, and is left out of them.
-  const measured = buckets.reduce((sum, bucket) => sum + (bucket.recorded || 0), 0);
-  const cacheKnown = buckets.some(bucket => bucket.cached + bucket.uncached > 0);
+  const measured = result.totals.recorded_tokens || 0;
+  const { cached, known: cacheKnown } = result.rangeCache;
   const change = changePercent(total, comparison?.tokens);
   const before = comparison?.status === "ready" ? `${wallText(comparison.start)} ～ ${wallText(comparison.end)}` : "";
   // A level under 0.05% of the whole reads as "0.0%" and is too thin to see.

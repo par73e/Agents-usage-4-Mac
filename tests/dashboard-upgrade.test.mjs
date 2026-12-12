@@ -8,7 +8,7 @@ const {getTickValuesFixedDomain} = createRequire(import.meta.url)('../web/node_m
 import {numericAxisFormatter} from '../web/src/charting/chart-theme.js';
 import {splitModelName, modelKey, modelTitle, modelId, groupModels, rankModels, foldedRows} from '../web/src/content/dashboard/models.js';
 import {previousRange, changePercent, quietRange, zoneMinute} from '../web/src/content/dashboard/range-compare.js';
-import {timeTicks, zonedTime, roundUp, axisName} from '../web/src/content/dashboard/time-ticks.js';
+import {timeTicks, zonedTime, roundUp, axisName, periodLabels} from '../web/src/content/dashboard/time-ticks.js';
 
 const SH='Asia/Shanghai';
 const at=text=>Date.parse(text);
@@ -194,4 +194,42 @@ test('on an axis a bucket that starts a day is named by its date alone',()=>{
   assert.equal(axisName(bins(at('2026-11-19T12:00:00+08:00'),3,720)[1],SH),'11/20');
   assert.equal(axisName(bins(at('2026-11-19T12:00:00+08:00'),3,720)[0],SH),'11/19 12:00');
   assert.equal(axisName({label:'11/20',start_ms:at('2026-11-19T16:00:00Z')},SH),'11/20');
+});
+
+
+test('daily ticks include every New York date on both sides of DST changes',()=>{
+  const zone='America/New_York';
+  for (const [month,start,labels] of [
+    [3,6,['03/06','03/07','03/08','03/09','03/10','03/11','03/12']],
+    [10,30,['10/30','10/31','11/01','11/02','11/03','11/04','11/05']],
+  ]) {
+    const days=labels.map((_,i)=>({start_ms:zonedTime(zone,2026,month,start+i,0,0),end_ms:zonedTime(zone,2026,month,start+i+1,0,0)}));
+    assert.deepEqual(timeTicks(days,zone,1100).map(tick=>tick.text),labels);
+  }
+  assert.equal(roundUp(at('2026-11-01T00:00:01-04:00'),zone,1440),at('2026-11-02T00:00:00-05:00'));
+  assert.equal(roundUp(at('2026-11-01T01:00:00-05:00'),zone,60),at('2026-11-01T01:00:00-05:00'));
+});
+
+test('daily roundUp uses the first valid instant when midnight is skipped',()=>{
+  assert.equal(roundUp(at('2026-03-07T23:57:00-05:00'),'America/Havana',1440),at('2026-03-08T01:00:00-04:00'));
+  assert.equal(roundUp(at('2011-12-29T23:59:00-10:00'),'Pacific/Apia',1440),at('2011-12-31T00:00:00+14:00'));
+});
+
+test('years of daily ticks are sampled across the full displayed span',()=>{
+  const tiles=bins(at('2024-01-01T00:00:00Z'),750,1440);
+  const ticks=timeTicks(tiles,'UTC',1100);
+  assert.equal(ticks[0].index,0);
+  assert.equal(ticks.at(-1).index,749);
+  assert.ok(ticks.length<=Math.floor(1100/74));
+  assert.ok(ticks.every((tick,i)=>i===0 || tick.at>ticks[i-1].at));
+});
+
+test('repeated wall-clock periods include their distinct UTC offsets',()=>{
+  const zone='America/New_York';
+  const repeated=[
+    {start_ms:at('2026-11-01T01:00:00-04:00'),label:'11/01 01:00',offset:'-0400'},
+    {start_ms:at('2026-11-01T01:00:00-05:00'),label:'11/01 01:00',offset:'-0500'},
+    {start_ms:at('2026-11-01T02:00:00-05:00'),label:'11/01 02:00',offset:'-0500'},
+  ];
+  assert.deepEqual(periodLabels(repeated,zone),['11/01 01:00 -0400','11/01 01:00 -0500','11/01 02:00']);
 });

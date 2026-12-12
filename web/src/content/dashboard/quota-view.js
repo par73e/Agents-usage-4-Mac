@@ -76,7 +76,7 @@ export function quotaResetState(point, now = Date.now()) {
 }
 
 // Choose a low-overhead tick interval: 1s near reset, 15s within a day, 60s otherwise.
-export function nextResetTickMs(points, now = Date.now()) {
+export function nextResetTickMs(points, now = Date.now(), checkAt = Infinity) {
   let minPositive = Infinity;
   for (const point of points || []) {
     if (!point?.resets_at) continue;
@@ -85,9 +85,15 @@ export function nextResetTickMs(points, now = Date.now()) {
     const left = target - now;
     if (left > 0 && left < minPositive) minPositive = left;
   }
-  if (minPositive <= 2 * 60_000) return 1000;
-  if (minPositive <= 24 * 3600_000) return 15_000;
-  return 60_000;
+  const clockTick = minPositive <= 5 * 60_000 ? 1000 : minPositive <= 24 * 3600_000 ? 15_000 : 60_000;
+  return Math.min(clockTick, Math.max(1, checkAt - now));
+}
+
+export function quotaCheckAt(point, record) {
+  const resetAt = Date.parse(point?.resets_at);
+  if (!quotaResetState(point, resetAt).expectedReset) return Infinity;
+  if (!record) return resetAt + 3000;
+  return record.count === 1 ? record.lastAt + 35_000 : Infinity;
 }
 // The summary's lines: one group per plan, the plan seen most recently first. A plan
 // shows the windows with a record in the selected range, the one seen most recently

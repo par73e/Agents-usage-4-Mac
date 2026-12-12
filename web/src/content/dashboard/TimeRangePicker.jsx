@@ -84,8 +84,9 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
   // granted here only when it comes with a press: one that arrives after the
   // panel was closed on purpose, and before anything else was pressed, is the
   // component's own and is let pass.
-  const dismiss = () => { dismissed.current.at = performance.now(); setOpen(false); };
+  const dismiss = () => { dismissed.current.at = performance.now(); setScope("current"); setOpen(false); };
   const askedToOpen = () => {
+    if (open) return;
     const { at, heard } = dismissed.current;
     if (at >= heard && performance.now() - at < 1500) return;
     setError(""); setScope("current"); setCycleOpen(false); setOpen(true);
@@ -167,7 +168,7 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
   const cycleGroups = useMemo(() => quotaCycles(quotaRows, value.timezone), [quotaRows, value.timezone, cycleOpen]);
   const activeCycle = useMemo(() => matchQuotaCycle(cycleGroups, value, followNow, relativeKey), [cycleGroups, value, followNow, relativeKey]);
   // "昨天" is a fixed range: it keeps its own name and highlight without following now.
-  function choosePreset(key) { commit(presetRange(key, value.timezone), key !== "yesterday", key); }
+  function choosePreset(key, scopeOverride) { commit(presetRange(key, value.timezone), key !== "yesterday", key, scopeOverride); }
   function chooseCycle(cycle) {
     const end = cycle.active
       ? localMinute(new Date(Math.max(Math.floor(Date.now() / 60_000) * 60_000 + 60_000, cycle.startMs + 60_000)), value.timezone)
@@ -182,7 +183,7 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
     const next = shiftRange(value, direction, relativeKey);
     if (!next) return;
     const nextKey = relativeKey === "today" && direction < 0 ? "yesterday" : null;
-    commit(next, false, nextKey);
+    commit(next, false, nextKey, "current");
   }
   const canStepForward = !followNow && Boolean(shiftRange(value, 1, relativeKey));
   const QUICK_PRESETS = [
@@ -216,14 +217,12 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
     const index = endpoints.length === 1 ? endpoints[0] : editing;
     return React.cloneElement(info.originNode, {
       className: `${info.originNode.props.className || ""} usage-date-endpoint`,
-      role: "button", tabIndex: 0, "aria-label": `编辑${index ? "结束" : "开始"}端点 ${current.format("YYYY-MM-DD")}，长按可拖动`,
       onPointerDown: event => begin(event, index),
       onMouseDown: event => event.preventDefault(),
       onContextMenu: event => event.preventDefault(),
       onClick: event => { event.preventDefault(); event.stopPropagation(); editEndpoint(index); },
-      onKeyDown: event => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); event.stopPropagation(); editEndpoint(index); } },
       children: <>{info.originNode.props.children}{endpoints.map(endpoint => <span className={`usage-date-handle usage-date-handle-${endpoint}`} key={endpoint}
-        role="button" tabIndex={0} aria-label={`${endpoint ? "结束" : "开始"}日期拖动端点`}
+        role="button" tabIndex={0} aria-label={`编辑${endpoint ? "结束" : "开始"}端点 ${current.format("YYYY-MM-DD")}，长按可拖动`}
         onPointerDown={event => { event.stopPropagation(); begin(event, endpoint); }}
         onClick={event => { event.preventDefault(); event.stopPropagation(); editEndpoint(endpoint); }}
         onKeyDown={event => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); event.stopPropagation(); editEndpoint(endpoint); } }}
@@ -236,7 +235,7 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
       <span className="usage-range-title">时间范围</span>
       <div className="usage-range-quick" role="group" aria-label="常用时间范围">
         {QUICK_PRESETS.map(preset => <button key={preset.key} type="button" className={relativeKey === preset.key ? "is-active" : ""}
-          aria-pressed={relativeKey === preset.key} onClick={() => choosePreset(preset.key)}>{preset.label}</button>)}
+          aria-pressed={relativeKey === preset.key} onClick={() => choosePreset(preset.key, "current")}>{preset.label}</button>)}
         {cycleGroups.length > 0 && <>
           <span className="usage-range-quick-sep" aria-hidden="true" />
           <div className="usage-cycle-menu" ref={cycleMenu}>
@@ -331,15 +330,16 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
       </ConfigProvider>
       <label className="usage-range-zone"><span>时区</span><select aria-label="统计时区" value={value.timezone} onChange={event => {
         const timezone = event.target.value;
+        const zoneScope = open ? scope : "current";
         if (activeCycle) {
           const start = localMinute(new Date(activeCycle.startMs), timezone);
           const end = activeCycle.active
             ? localMinute(new Date(Math.max(Math.floor(Date.now() / 60_000) * 60_000 + 60_000, activeCycle.startMs + 60_000)), timezone)
             : localMinute(new Date(activeCycle.endMs), timezone);
-          commit({ start, end, timezone }, activeCycle.followNow, null, "current");
+          commit({ start, end, timezone }, activeCycle.followNow, null, zoneScope);
           return;
         }
-        commit(relativeKey ? presetRange(relativeKey, timezone) : { ...value, timezone }, followNow, relativeKey);
+        commit(relativeKey ? presetRange(relativeKey, timezone) : { ...value, timezone }, followNow, relativeKey, zoneScope);
       }}>{TZ.map(zone => <option key={zone} value={zone}>{zone === "Asia/Shanghai" ? "北京时间 · UTC+8" : zone}</option>)}</select></label>
     </div>
     {error && <p className="usage-range-error" role="alert">{error}</p>}

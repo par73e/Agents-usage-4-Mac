@@ -1,12 +1,11 @@
 """Base for local sources whose rows follow the Codex usage schema."""
 from __future__ import annotations
-from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
 import threading
 import time
-from ..engine import query_usage
+from ..engine import initial_status, query_usage
 from ..quota import deduplicate_quota
 
 UTC=timezone.utc
@@ -49,6 +48,11 @@ class ParsedFiles:
         except (OSError,ValueError):return self._previous(key)
         self.entries[key]=(signature,result);return result,True
 
+    def prune(self,active_paths):
+        active={str(path) for path in active_paths}
+        for key in self.entries.keys()-active:
+            del self.entries[key]
+
     def _previous(self,key):
         cached=self.entries.get(key)
         return (cached[1],False) if cached else (None,False)
@@ -65,20 +69,19 @@ class LocalProvider:
 
     def __init__(self):
         self.lock=threading.RLock()
-        self.rows=[];self.quota_rows=[];self.legacy_rows=[];self.status={};self.generation=''
+        self.rows=[];self.quota_rows=[];self.legacy_rows=[];self.status=initial_status(self);self.generation=''
 
     def scan(self):
         raise NotImplementedError
 
-    def scan_quota(self, stats):
+    def scan_quota(self, stats, wait_quota=True):
         return list(self.quota_rows)
 
-    def refresh(self):
+    def refresh(self, wait_quota=True):
         with self.lock:
             began=time.monotonic()
             rows,files,stats=self.scan()
-            wait_quota=getattr(self,'_wait_quota',True)
-            quota_raw=self.scan_quota(stats,wait_quota=wait_quota) if hasattr(self,'_wait_quota') else self.scan_quota(stats)
+            quota_raw=self.scan_quota(stats,wait_quota=wait_quota)
             quota_rows,quota_conflicts=deduplicate_quota(quota_raw) if quota_raw else ([],0)
             self.rows=sorted(rows,key=lambda row:(row['timestamp_ms'],row['response_id']))
             self.quota_rows=quota_rows
@@ -91,7 +94,7 @@ class LocalProvider:
                          'quota_record_count':len(self.quota_rows),
                          'quota_first':self.quota_rows[0]['timestamp'] if self.quota_rows else None,
                          'quota_latest':self.quota_rows[-1]['timestamp'] if self.quota_rows else None,
-                         'quota_conflicts':quota_conflicts,
+                         'quota_conflicts':quota_conflicts,'quota_refreshing':getattr(self,'quota_refreshing',False),
                          'index_coverage':{'available':False,'missing_log_files':0},'scan':dict(stats),'scan_seconds':round(time.monotonic()-began,3)}
             return self.status.copy()
 

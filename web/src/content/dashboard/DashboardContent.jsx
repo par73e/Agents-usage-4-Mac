@@ -7,14 +7,14 @@ import { TotalUsageChart } from "./TotalUsageChart.jsx";
 import { ModelChart } from "./ModelChart.jsx";
 import { ModelRanking } from "./ModelRanking.jsx";
 import { SessionRanking } from "./SessionRanking.jsx";
-import { buildChartView } from "./chart-view.js";
+import { buildChartView, fullRangeCache, MAX_PLOT_BUCKETS } from "./chart-view.js";
 import { groupModels, modelId } from "./models.js";
 import { useAgentModels, usePreviousPeriod } from "./use-range-compare.js";
 import { quietRange } from "./range-compare.js";
 import { post } from "./api.js";
 import { exact } from "./format.js";
 import { localMinute, presetRange } from "./date-range.js";
-import { PROVIDERS, providerByKey, isProvider, initialView, parseStored, providerIndexes, quotaAvailable, compactionAvailable, coverageNotes, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText } from "./providers.js";
+import { PROVIDERS, providerByKey, isProvider, initialView, parseStored, providerIndexes, quotaAvailable, compactionAvailable, coverageNotes, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText, hasNoRecords, withLiveQuotaDiagnostics } from "./providers.js";
 import codexIcon from "../assets/agents/codex.svg";
 import claudeIcon from "../assets/agents/claude-code.svg";
 import antigravityIcon from "../assets/agents/antigravity.svg";
@@ -68,7 +68,8 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   // The buckets of the displayed part of the range, then the models as they are
   // shown: ways of writing one model brought together when the page is set to.
   // ``scale`` is the tallest bar of them all, the common value axis.
-  const visible = useMemo(() => buildChartView(result, zoom), [result, zoom]);
+  const rangeCache = useMemo(() => result && fullRangeCache(result.models), [result]);
+  const visible = useMemo(() => buildChartView(result, zoom, MAX_PLOT_BUCKETS, rangeCache), [result, zoom, rangeCache]);
   const plotResult = useMemo(() => {
     if (!visible) return null;
     const models = groupModels(visible.models, mergeVariants);
@@ -77,7 +78,8 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const plotZoom = useMemo(() => [0, Math.max(0, (plotResult?.bins.length || 1) - 1)], [plotResult]);
   const request = useRef(0), previousQuery = useRef(null), previousBins = useRef(0);
   const reconcile = localRefresh?.reconcile;
-  const noRecords = index?.record_count === 0;
+  const noRecords = hasNoRecords(index);
+  const displayIndex = withLiveQuotaDiagnostics(index, localRefresh?.providers?.[provider.key]);
   const zone = applied.timezone;
   const queryKey = JSON.stringify({ provider: provider.key, applied: { ...applied, start: followNow && relativeKey ? relativeKey : applied.start, end: followNow ? "now" : applied.end }, granularity, includeCompaction, selection });
   useEffect(() => { write("view:" + provider.key, JSON.stringify({ applied, selection, includeCompaction, followNow, relativeKey, granularity, mode, axis })); }, [provider, applied, selection, includeCompaction, followNow, relativeKey, granularity, mode, axis]);
@@ -157,7 +159,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const includesLegacyHistory = index?.legacy_only_files > 0 && result
     && (!index.first || Date.parse(result.start) < Date.parse(index.first))
     && Date.parse(result.end) > Date.parse(index.legacy_first) && Date.parse(result.start) <= Date.parse(index.legacy_latest);
-  const notes = coverageNotes({ provider, index, result, caveats, format: { number: exact, date: coverageDate, dateTime: stamp } });
+  const notes = coverageNotes({ provider, index: displayIndex, result, caveats, format: { number: exact, date: coverageDate, dateTime: stamp } });
   const empty = result && emptyResult({ provider, selection, legacyOnly: includesLegacyHistory });
   // Why the last sync did not finish, and which sources still show what they last returned.
   const syncIssue = localRefresh?.error ? syncFailureText(localRefresh.error, localRefresh.failures) : "";
@@ -178,7 +180,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const modelCount = result && mergeVariants && plotResult.models.length !== result.models.length
     ? `${plotResult.models.length} 组模型（${result.models.length} 个名称）` : result ? `${result.models.length} 个模型` : "";
   return <>
-    <section className="usage-topline"><h1>Token 用量</h1><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : localRefresh?.busy ? "usage-sync-busy" : ""}>{localRefresh?.error ? "同步中断" : localRefresh?.quotaRefreshing ? "刷新实时额度…" : localRefresh?.busy ? "正在同步…" : localRefresh?.connected ? `上次同步 ${checkTime}` : "正在连接…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.quotaRefreshing ? "刷新额度中…" : localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
+    <section className="usage-topline"><h1>Token 用量</h1><div className="usage-sync"><span role="status" className={localRefresh?.error ? "usage-sync-error" : localRefresh?.busy ? "usage-sync-busy" : ""}>{localRefresh?.error ? "同步中断" : localRefresh?.quotaRefreshing ? "刷新实时额度…" : localRefresh?.busy ? "正在同步…" : localRefresh?.quotaPollingTimedOut ? "额度仍在刷新" : localRefresh?.connected ? `上次同步 ${checkTime}` : "正在连接…"}</span><Button onClick={() => void localRefresh?.refresh()} disabled={!localRefresh || localRefresh.busy}>{localRefresh?.quotaRefreshing ? "刷新额度中…" : localRefresh?.busy ? "正在同步…" : "立即同步"}</Button></div></section>
     {syncIssue && <p className="usage-error" role="status">{syncIssue}</p>}
     <section className="usage-filter-surface" aria-label="平台、时间与用量筛选">
       <ProviderSwitch value={provider.key} onChange={onProviderChange} />
@@ -211,8 +213,8 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
         {isZoomed && <button type="button" className="usage-zoom-reset" onClick={() => setZoom([0, result.bins.length - 1])}>重置缩放</button>}
       </div>}
       <TotalUsageChart result={plotResult} quiet={quiet} mode={mode} provider={provider} comparison={comparison} onTrimRange={showRange} />
-      {quotaAvailable(index) ? <QuotaCharts provider={provider} index={index} result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} quotaRefreshing={Boolean(localRefresh?.quotaRefreshing)} onRefreshQuota={localRefresh?.refreshQuota} /> : <QuotaUnavailable provider={provider} />}
-      <ModelRanking state={agentModels} provider={provider} applied={applied} merge={mergeVariants} onMergeChange={setMergeVariants} currentModelKeys={currentModelKeys} onJumpModel={jumpToModel} onSelectProvider={onProviderChange} />
+      {quotaAvailable(index) ? <QuotaCharts provider={provider} index={displayIndex} result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} quotaRefreshing={Boolean(localRefresh?.quotaRefreshing)} onRefreshQuota={localRefresh?.refreshQuota} /> : <QuotaUnavailable provider={provider} />}
+      <ModelRanking state={agentModels} provider={provider} merge={mergeVariants} onMergeChange={setMergeVariants} currentModelKeys={currentModelKeys} onJumpModel={jumpToModel} onSelectProvider={onProviderChange} />
       <SessionRanking options={result.options || EMPTY} selection={selection} provider={provider} onSelect={pickSession} timezone={zone} />
       {result.models.length ? <section className="usage-models-section" aria-label="各模型用量">
         <div className="usage-section-head"><h2>各模型用量</h2><span className="usage-section-count">{modelCount}</span>

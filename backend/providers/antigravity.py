@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
-from .local import LocalProvider, ParsedFiles, count
+from .local import LocalProvider, ParsedFiles, count, generation_of
 from ..quota import deduplicate_quota
 
 EFFORTS={'none','minimal','low','medium','high','xhigh','max','ultra'}
@@ -132,12 +132,15 @@ class Titles:
     it is absent or busy, leaves the names last read in place.
     """
     def __init__(self,path=None):
-        self.path=Path(path or DEFAULT_TITLES).expanduser()
+        self.path=Path(path or DEFAULT_TITLES).expanduser().resolve()
         self.signature=None;self.names={};self.readable=False
 
     def read(self):
         """``{ledger name: (name, name of the parent's ledger or None)}``."""
         try:
+            if not self.path.is_file():
+                self.signature=None
+                return self.names
             signature=tuple((p.stat().st_size,p.stat().st_mtime_ns) if p.exists() else None
                             for p in (self.path,self.path.with_name(self.path.name+'-wal')))
         except OSError:return self.names
@@ -184,8 +187,8 @@ def model_label(identifier):
     """
     if not isinstance(identifier,str):return None
     parts=identifier.strip().split('-')
-    effort=parts.pop() if len(parts)>1 and parts[-1].lower() in EFFORTS else None
-    if parts and parts[-1]=='tiered':parts.pop()
+    effort=parts.pop().lower() if len(parts)>1 and parts[-1].lower() in EFFORTS else None
+    if parts and parts[-1].lower()=='tiered':parts.pop()
     if not parts:return identifier.strip()
     words=[];version=''
     for part in reversed(parts):
@@ -215,104 +218,128 @@ class Provider(LocalProvider):
         self.database=Path(database).expanduser() if database else None
         self.quota_fetcher=DEFAULT_QUOTA_FETCHER if quota_fetcher is _UNSET else quota_fetcher
         self._quota_memory={}
+        self._quota_pending={}
+        self._quota_store_error=None
         self._quota_thread=None
         self.quota_refreshing=False
         self._quota_last_error=None
         self._quota_last_fetched=0
         if self.database:
             self.database.parent.mkdir(parents=True,exist_ok=True)
-            with sqlite3.connect(self.database,timeout=10) as db:
+            with closing(sqlite3.connect(self.database,timeout=10)) as db, db:
                 db.execute('CREATE TABLE IF NOT EXISTS antigravity_quota_snapshots(snapshot_id TEXT PRIMARY KEY,timestamp_ms INTEGER NOT NULL,data TEXT NOT NULL)')
 
     def _load_quota(self):
-        if not self.database:return list(self._quota_memory.values())
-        try:
-            with sqlite3.connect(self.database,timeout=10) as db:
-                return [json.loads(raw) for (raw,) in db.execute('SELECT data FROM antigravity_quota_snapshots ORDER BY timestamp_ms, snapshot_id')]
-        except (sqlite3.Error,ValueError):return list(self._quota_memory.values())
+        stored=None
+        if self.database:
+            try:
+                with closing(sqlite3.connect(self.database,timeout=10)) as db:
+                    stored=[json.loads(raw) for (raw,) in db.execute('SELECT data FROM antigravity_quota_snapshots ORDER BY timestamp_ms, snapshot_id')]
+            except (sqlite3.Error,ValueError):pass
+        with self.lock:
+            if stored is None:
+                rows=dict(self._quota_memory)
+                stored=self.quota_rows
+            else:
+                rows=dict(self._quota_pending)
+            # Persisted observations take precedence for matching IDs.
+            rows.update((row['snapshot_id'],row) for row in stored)
+            return list(rows.values())
 
     def _save_quota(self, rows):
-        for row in rows:self._quota_memory[row['snapshot_id']]=row
-        if not self.database or not rows:return
+        with self.lock:
+            additions={row['snapshot_id']:row for row in rows}
+            self._quota_memory.update(additions)
+            if not self.database:return
+            self._quota_pending.update(additions)
+            pending=dict(self._quota_pending)
+        if not pending:return
         try:
-            with sqlite3.connect(self.database,timeout=10) as db:
+            with closing(sqlite3.connect(self.database,timeout=10)) as db, db:
                 db.executemany('INSERT OR IGNORE INTO antigravity_quota_snapshots(snapshot_id,timestamp_ms,data) VALUES(?,?,?)',
-                               [(row['snapshot_id'],row['timestamp_ms'],json.dumps(row,ensure_ascii=False)) for row in rows])
-        except sqlite3.Error:pass
+                               [(key,row['timestamp_ms'],json.dumps(row,ensure_ascii=False)) for key,row in pending.items()])
+        except sqlite3.Error as exc:
+            with self.lock:
+                if self._quota_pending:self._quota_store_error=str(exc)[:160]
+            return
+        with self.lock:
+            for key,row in pending.items():
+                if self._quota_pending.get(key) is row:del self._quota_pending[key]
+            if not self._quota_pending:self._quota_store_error=None
 
-    def _apply_quota(self, rows, fetched_count=0, error=None):
+    def _quota_stats(self, stats):
+        stats.pop('quota_live_fetched',None)
+        stats.pop('quota_fetch_error',None)
+        stats.pop('quota_store_error',None)
+        stats['quota_pending_count']=len(self._quota_pending)
+        if self._quota_last_fetched:stats['quota_live_fetched']=self._quota_last_fetched
+        if self._quota_last_error:stats['quota_fetch_error']=self._quota_last_error
+        if self._quota_store_error:stats['quota_store_error']=self._quota_store_error
+
+    def _apply_quota(self, rows, fetched_count, error):
         quota_rows,quota_conflicts=deduplicate_quota(rows) if rows else ([],0)
         with self.lock:
-            self.quota_rows=quota_rows
+            generation=generation_of(self.key,self.rows,quota_rows)
             self._quota_last_error=error
             self._quota_last_fetched=fetched_count
-            self.quota_refreshing=False
-            if self.status:
-                from .local import generation_of
-                self.generation=generation_of(self.key,self.rows,self.quota_rows)
-                scan=dict(self.status.get('scan') or {})
-                if fetched_count:scan['quota_live_fetched']=fetched_count
-                else:scan.pop('quota_live_fetched',None)
-                if error:scan['quota_fetch_error']=error
-                else:scan.pop('quota_fetch_error',None)
-                self.status={**self.status,'generation':self.generation,'updated_at':datetime.now(UTC).isoformat(),
-                             'quota_record_count':len(self.quota_rows),
-                             'quota_first':self.quota_rows[0]['timestamp'] if self.quota_rows else None,
-                             'quota_latest':self.quota_rows[-1]['timestamp'] if self.quota_rows else None,
-                             'quota_conflicts':quota_conflicts,'quota_refreshing':False,'scan':scan}
+            scan=dict(self.status.get('scan') or {})
+            self._quota_stats(scan)
+            self.quota_rows=quota_rows
+            self.generation=generation
+            self.status={**self.status,'generation':generation,'updated_at':datetime.now(UTC).isoformat(),
+                         'quota_record_count':len(quota_rows),
+                         'quota_first':quota_rows[0]['timestamp'] if quota_rows else None,
+                         'quota_latest':quota_rows[-1]['timestamp'] if quota_rows else None,
+                         'quota_conflicts':quota_conflicts,'quota_refreshing':self.quota_refreshing,'scan':scan}
+
+    def _fetch_quota(self):
+        try:return self.quota_fetcher() or [],None
+        except Exception as exc:return [],str(exc)[:160]
 
     def start_quota_refresh(self):
         """Kick off a coalesced background fetch so disk sync returns immediately."""
         if not callable(self.quota_fetcher):return False
         with self.lock:
-            if self._quota_thread and self._quota_thread.is_alive():
-                self.quota_refreshing=True
-                return True
-            self.quota_refreshing=True
-            fetcher=self.quota_fetcher
+            if self._quota_thread is not None:return True
             def worker():
-                fetched=[];error=None
-                try:fetched=fetcher() or []
-                except Exception as exc:error=str(exc)[:160]
-                if fetched:self._save_quota(fetched)
-                stored=self._load_quota()
-                self._apply_quota(stored,fetched_count=len(fetched),error=error)
+                try:
+                    fetched,error=self._fetch_quota()
+                    self._save_quota(fetched)
+                    self._apply_quota(self._load_quota(),len(fetched),error)
+                except Exception as exc:
+                    with self.lock:
+                        self._quota_last_error=str(exc)[:160]
+                        self._quota_last_fetched=0
+                        scan=dict(self.status.get('scan') or {})
+                        self._quota_stats(scan)
+                        self.status={**self.status,'scan':scan}
+                finally:
+                    with self.lock:
+                        if self._quota_thread is threading.current_thread():
+                            self._quota_thread=None
+                            self.quota_refreshing=False
+                            self.status={**self.status,'quota_refreshing':False}
             self._quota_thread=threading.Thread(target=worker,name='antigravity-quota-sync',daemon=True)
-            self._quota_thread.start()
+            self.quota_refreshing=True
+            self.status={**self.status,'quota_refreshing':True}
+            try:self._quota_thread.start()
+            except RuntimeError:
+                self._quota_thread=None
+                self.quota_refreshing=False
+                self.status={**self.status,'quota_refreshing':False}
+                raise
             return True
 
     def scan_quota(self, stats, wait_quota=True):
-        stored=self._load_quota()
-        if not callable(self.quota_fetcher):return stored
-        if not wait_quota:
+        if not callable(self.quota_fetcher):return self._load_quota()
+        if wait_quota and self._quota_thread is None:
+            fetched,self._quota_last_error=self._fetch_quota()
+            self._save_quota(fetched)
+            self._quota_last_fetched=len(fetched)
+        elif not wait_quota:
             self.start_quota_refresh()
-            if self._quota_last_error:stats['quota_fetch_error']=self._quota_last_error
-            if self._quota_last_fetched:stats['quota_live_fetched']=self._quota_last_fetched
-            return stored
-        try:
-            fetched=self.quota_fetcher()
-            if fetched:
-                self._save_quota(fetched)
-                stored=self._load_quota()
-                self._quota_last_error=None
-                self._quota_last_fetched=len(fetched)
-                stats['quota_live_fetched']=len(fetched)
-        except Exception as exc:
-            error=str(exc)[:160]
-            self._quota_last_error=error
-            stats['quota_fetch_error']=error
-        return stored
-
-    def refresh(self, wait_quota=True):
-        if wait_quota:
-            return super().refresh()
-        with self.lock:
-            self._wait_quota=False
-            try:status=super().refresh()
-            finally:self._wait_quota=True
-            status['quota_refreshing']=self.quota_refreshing
-            self.status['quota_refreshing']=self.quota_refreshing
-            return status
+        self._quota_stats(stats)
+        return self._load_quota()
 
     def _name(self,ledger,names):
         """The name of one task: the name given to its conversation, or its parent's
@@ -337,10 +364,9 @@ class Provider(LocalProvider):
             named=self._name(path.stem,names)
             if named:title,kind=named
             else:title,kind=f'任务 {path.stem[-8:]}',self.session_kind;stats['untitled_tasks']+=1
-            for row in result['rows']:
-                row['title']=title;row['kind']=kind
-            rows.extend(result['rows'])
+            rows.extend({**row,'title':title,'kind':kind} for row in result['rows'])
             stats['partial_records']+=result['partial']
+        self.files.prune(paths)
         if paths and not self.titles.readable:stats['titles_unavailable']=1
         # One CLI conversation is one task, named from the CLI's own list of conversations.
         conversations=self._cli_conversations()
@@ -356,9 +382,9 @@ class Provider(LocalProvider):
             named=self._name(hashlib.sha256(folder.name.encode()).hexdigest(),cli_names)
             if named:title,kind=named
             else:title,kind=f'任务 {folder.name[-8:]}',self.session_kind;stats['untitled_tasks']+=1
-            for row in merged.values():row['title']=title;row['kind']=kind
-            rows.extend(merged.values())
+            rows.extend({**row,'title':title,'kind':kind} for row in merged.values())
             stats['partial_records']+=len(partial);stats['cli_tasks']+=1;stats['cli_records']+=len(merged)
+        self.cli_files.prune(path for _,files in conversations for path in files)
         if conversations and not self.cli_titles.readable:stats['titles_unavailable']=1
         return rows,len(paths)+len(conversations),stats
 
@@ -400,7 +426,7 @@ class Provider(LocalProvider):
                 rest=(item.get('cache_read_tokens'),item.get('output_tokens'))
                 plain=count(given);read,output=(count(value) for value in rest);total=plain+read+output
                 if total<=0:continue
-                if instant.tzinfo is None:instant=instant.replace(tzinfo=UTC)
+                instant=instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
                 step=item.get('step_index')
                 # A step holds one response, so the step number tells responses apart. Without one, time and numbers do.
                 identifier=f'{thread}:{step}' if isinstance(step,int) and not isinstance(step,bool) else f'{thread}:{instant.isoformat()}:{plain}:{read}:{output}'
@@ -430,7 +456,10 @@ class Provider(LocalProvider):
             total=plain+read+created+output
             if total<=0:continue
             model,effort=split_label(item.get('model'))
-            instant=datetime.fromtimestamp(at/1000,UTC)
+            try:
+                if not math.isfinite(at):continue
+                instant=datetime.fromtimestamp(at/1000,UTC)
+            except (ValueError,OverflowError,OSError):continue
             identifier=str(item['id']) if item.get('id') is not None else f'{thread}:{at}'
             # A cache write is not a cache hit: only tokens read from cache count as cached.
             rows[identifier]={'response_id':identifier,'timestamp':instant.isoformat(),'timestamp_ms':int(instant.timestamp()*1000),

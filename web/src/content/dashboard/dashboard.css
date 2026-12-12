@@ -2,7 +2,6 @@
 .usage-workspace ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--text); }
 .usage-topline { display:flex; justify-content:space-between; align-items:center; gap:20px; margin-bottom:18px; }
 .usage-topline h1 { font-size:26px; font-weight:650; letter-spacing:-.025em; margin:0; line-height:1.25; }
-.usage-topline p { color:var(--secondary); font-size:13px; margin:5px 0 0; }
 .usage-sync { display:flex; align-items:center; gap:12px; }
 .usage-sync>span { color:var(--secondary); font-size:12px; }
 .usage-sync>span.usage-sync-error { color:var(--negative); }
@@ -86,6 +85,11 @@
 .usage-model-total { display:flex; gap:7px; align-items:baseline; margin-right:8px; }
 .usage-model-total strong { font-size:20px; font-weight:600; letter-spacing:-.5px; }
 .usage-model-total span { font-size:11px; color:var(--secondary); }
+.usage-model-head { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px 14px; padding:2px 0 16px; }
+.usage-model-head .usage-model-legend { padding:0; gap:14px; }
+.usage-model-cache { display:inline-flex; align-items:baseline; gap:4px; margin-left:auto; font-size:12px; color:var(--secondary); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.usage-model-cache strong { color:var(--text); font-weight:500; }
+.usage-model-cache.is-unknown strong { color:var(--secondary); font-weight:400; }
 .usage-model-legend { display:flex; flex-wrap:wrap; gap:20px; padding:2px 0 19px; }
 .usage-model-legend>span { display:flex; align-items:center; gap:7px; color:var(--secondary); font-size:12px; }
 .usage-model-legend i { width:9px; height:9px; border-radius:2px; flex:none; }
@@ -129,17 +133,12 @@
 .usage-source-empty { display:flex; flex-direction:column; align-items:center; padding:64px 20px; border:1px solid var(--border); }
 .usage-source-empty img { width:44px; height:44px; margin-bottom:18px; }
 .usage-source-empty p { max-width:52ch; line-height:1.7; margin-bottom:0; }
-/* A plain card, not a data component: it states an absence, there are no rows behind it. */
-.usage-unavailable-card { min-width:0; padding:20px 24px 22px; border:1px solid var(--border); border-radius:var(--data-card-radius); background:var(--data-card-background); }
-.usage-unavailable-head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
-.usage-unavailable-title { font-size:15px; font-weight:600; color:var(--text); }
 .usage-unavailable-badge { font-size:11px; color:var(--secondary); border:1px solid var(--border-strong); border-radius:999px; padding:1px 8px; }
-.usage-unavailable-card p { margin:0; color:var(--secondary); font-size:12px; line-height:1.7; }
 .usage-workspace input:focus-visible,.usage-workspace select:focus-visible,.usage-workspace button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 @keyframes usage-pop { from { opacity:.5; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
 @keyframes usage-spin { to { transform:rotate(360deg); } }
 @media (max-width:1050px) { .usage-color-mode { margin-left:0; } }
-@media (max-width:650px) { .usage-workspace { padding-top:20px; }.usage-topline { margin-bottom:20px; }.usage-topline h1 { font-size:24px; }.usage-topline p { font-size:11px; }.usage-filter-surface { padding:18px 16px 0; }.usage-view-controls { gap:15px; }.usage-color-mode { width:100%; }.usage-secondary-controls { flex-wrap:wrap; gap:14px; }.usage-session-popover { width:360px; left:-3px; }.usage-model-legend { gap:12px; }.usage-model-caption { flex-wrap:wrap; line-height:1.6; }.usage-model-total strong { font-size:17px; }.usage-footer>div>span:last-child { margin-left:0; flex-basis:100%; margin-top:6px; } }
+@media (max-width:650px) { .usage-workspace { padding-top:20px; }.usage-topline { margin-bottom:20px; }.usage-topline h1 { font-size:24px; }.usage-filter-surface { padding:18px 16px 0; }.usage-view-controls { gap:15px; }.usage-color-mode { width:100%; }.usage-secondary-controls { flex-wrap:wrap; gap:14px; }.usage-model-legend { gap:12px; }.usage-model-caption { flex-wrap:wrap; line-height:1.6; }.usage-model-total strong { font-size:17px; }.usage-footer>div>span:last-child { margin-left:0; flex-basis:100%; margin-top:6px; } }
 /* A phone window is too short for a list under its trigger: the list becomes a sheet under the top bar, like the date panel, with its own Done button. Only the rows scroll, so the search and Done stay in reach. */
 @media (max-width:650px) {
   .usage-session-popover { position:fixed; top:64px; left:12px; right:12px; width:auto; max-width:none; max-height:calc(100dvh - 80px); }
@@ -267,7 +266,6 @@
 .usage-section-head h2 { font-size:15px; font-weight:600; margin:0; }
 .usage-section-head .usage-section-count { margin-right:auto; }
 .usage-section-tools { display:flex; flex-wrap:wrap; gap:16px; }
-.usage-section-note { margin:0 2px 14px; font-size:11px; color:var(--secondary); line-height:1.7; }
 /* Compact charts sit two to a row where there is room for both. */
 .usage-models.is-compact { gap:16px; }
 @media (min-width:1100px) { .usage-models.is-compact { grid-template-columns:repeat(2,minmax(0,1fr)); } }

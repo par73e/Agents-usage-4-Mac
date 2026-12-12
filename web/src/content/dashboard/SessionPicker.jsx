@@ -6,21 +6,21 @@ import { exact, short } from "./format.js";
 export function SessionPicker({ options, selection, onChange, disabled, noun = "会话", placeholder = "搜索会话的名称或 ID", timezone = "Asia/Shanghai" }) {
   const [open, setOpen] = useState(false), [search, setSearch] = useState("");
   const root = useRef(null), trigger = useRef(null), panel = useRef(null), searchBox = useRef(null);
-  // How far the page was moved to show the list, and where it then was.
-  const reveal = useRef({ by: 0, at: 0 });
+  // The scroll positions before and after revealing the list.
+  const reveal = useRef(null);
   // A list closed from inside (Done, Escape, its own button) puts the page back.
   const close = () => {
     setOpen(false);
-    const { by, at } = reveal.current;
-    reveal.current = { by: 0, at: 0 };
+    const moved = reveal.current;
+    reveal.current = null;
     // A page scrolled by hand in the meantime is left where it is.
-    if (by && Math.abs(window.scrollY - at) < 1) window.scrollTo({ top: at - by, behavior: "instant" });
-    trigger.current?.focus();
+    if (moved && Math.abs(window.scrollY - moved.at) < 1) window.scrollTo({ top: moved.home, behavior: "instant" });
+    trigger.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
     if (!open) return;
     // A press outside closes the list and is left to what it landed on, so the page stays.
-    const click = event => { if (!root.current?.contains(event.target)) setOpen(false); };
+    const click = event => { if (!root.current?.contains(event.target)) { reveal.current = null; setOpen(false); } };
     const key = event => { if (event.key === "Escape") close(); };
     document.addEventListener("pointerdown", click); document.addEventListener("keydown", key);
     return () => { document.removeEventListener("pointerdown", click); document.removeEventListener("keydown", key); };
@@ -50,8 +50,9 @@ export function SessionPicker({ options, selection, onChange, disabled, noun = "
     const bottom = anchor.getBoundingClientRect().top + parseFloat(style.top) + height;
     const beyond = bottom + 8 - window.innerHeight;
     if (beyond > 0 && height + 60 <= window.innerHeight) {
+      const home = window.scrollY;
       window.scrollBy({ top: beyond, behavior: "instant" });
-      reveal.current = { by: beyond, at: window.scrollY };
+      reveal.current = { home, at: window.scrollY };
     }
   }, [open]);
   const ids = selection.mode === "all" ? new Set(options.map(option => option.id)) : new Set(selection.ids);

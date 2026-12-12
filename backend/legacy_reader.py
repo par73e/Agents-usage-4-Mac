@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -216,14 +217,16 @@ def index_coverage(root: Path) -> dict[str, Any]:
     if not db.is_file():
         return {"available": False}
     try:
-        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2) as connection:
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)) as connection:
             connection.execute("PRAGMA query_only=ON")
             rows = connection.execute("SELECT rollout_path, tokens_used FROM threads").fetchall()
+        indexed_threads = len(rows)
+        rows = [(p, n) for p, n in rows if isinstance(p, str) and p and "\0" not in p]
         compressed = [(p,n) for p,n in rows if not Path(p).is_file() and Path(p+'.zst').is_file()]
         missing = [(p, n) for p, n in rows if not Path(p).is_file() and not Path(p+'.zst').is_file()]
-        return {"available": True, "indexed_threads": len(rows), "missing_log_files": len(missing),
+        return {"available": True, "indexed_threads": indexed_threads, "missing_log_files": len(missing),
                 "compressed_log_files": len(compressed),
-                "missing_logs_with_nonzero_counter": sum(n > 0 for _, n in missing)}
+                "missing_logs_with_nonzero_counter": sum(isinstance(n, (int, float)) and n > 0 for _, n in missing)}
     except (sqlite3.Error, OSError, ValueError):
         return {"available": False, "reason": "本地索引不可读；日志查询仍已完成。"}
 

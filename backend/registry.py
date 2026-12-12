@@ -7,8 +7,13 @@ import threading
 from .engine import Engine, QueryError
 from .providers import antigravity, claude
 
-SOURCES=('codex','claude','antigravity')
 PROVIDER_LABELS={'codex':'Codex','claude':'Claude Code','antigravity':'Anti Gravity'}
+
+
+def combined_status(providers):
+    generations={name:status['generation'] for name,status in providers.items()}
+    generation='r-'+hashlib.sha256(json.dumps(generations,sort_keys=True).encode()).hexdigest()[:16]
+    return {**providers['codex'],'generation':generation,'providers':providers}
 
 
 class RefreshFailed(RuntimeError):
@@ -61,10 +66,10 @@ class ProviderRegistry:
 
     @property
     def generation(self):
-        return 'r-'+hashlib.sha256(json.dumps({name:engine.generation for name,engine in self.engines.items()},sort_keys=True).encode()).hexdigest()[:16]
+        return self.status['generation']
 
     @property
     def status(self):
-        """Codex status, which existing readers expect, under the combined identity."""
-        return {**self.engines['codex'].status,'generation':self.generation,
-                'providers':{name:engine.status.copy() for name,engine in self.engines.items()}}
+        # Providers publish whole dictionaries, so lightweight status readers
+        # can capture them without waiting on a provider's disk scan.
+        return combined_status({name:engine.status.copy() for name,engine in self.engines.items()})

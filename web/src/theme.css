@@ -3,19 +3,19 @@
   --adaptive-theme: 1;
   --font-sans-default: -apple-system-body, ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
   --font-sans: var(--vscode-font-family, var(--font-sans-default));
-  --background: var(--color-token-main-surface-primary, var(--color-background-surface, light-dark(#fff, #181818)));
-  --surface: var(--color-background-elevated-secondary-opaque, light-dark(#fcfcfc, #212121));
-  --surface-raised: var(--color-token-dropdown-background, light-dark(#fff, #282828));
+  --background: light-dark(#f5f6f8, #161719);
+  --surface: light-dark(#ffffff, #1e2024);
+  --surface-raised: light-dark(#ffffff, #282a2f);
   --muted: light-dark(#f7f7f7, #282828);
-  --control: var(--color-background-control-opaque, light-dark(#fff, #212121));
-  --control-hover: light-dark(#f2f2f2, #303030);
+  --control: light-dark(#ffffff, #26282d);
+  --control-hover: light-dark(#eef1f6, #32353c);
   --interaction-hover: var(--muted);
   --interaction-active: var(--control-hover);
-  --text: var(--color-token-foreground, var(--color-text-foreground, light-dark(#1a1c1f, #fff)));
-  --secondary: var(--color-token-description-foreground, light-dark(#767676, #afafaf));
-  --border: var(--color-token-border, var(--color-border, light-dark(#ededed, #303030)));
-  --border-strong: var(--color-border-heavy, light-dark(#dfdfdf, #414141));
-  --accent: var(--color-text-accent, light-dark(#339cff, #99ceff));
+  --text: light-dark(#1c222d, #eff1f5);
+  --secondary: light-dark(#5c6778, #9fa8b6);
+  --border: light-dark(#e2e6ed, #31343b);
+  --border-strong: light-dark(#cdd4df, #42464f);
+  --accent: light-dark(#246fe6, #8dbbff);
   --positive: var(--color-text-success, light-dark(#00a240, #40c977));
   --negative: var(--color-text-error, light-dark(#e02e2a, #ff6764));
   --chart-1: light-dark(#0285ff, #66b5ff);
@@ -33,35 +33,13 @@
   --movement-negative: color-mix(in srgb, var(--negative) 75%, var(--text));
   --movement-total: var(--secondary);
   --card-radius: 16px;
-  --data-card-radius: 20px;
-  --data-card-background: var(--background);
+  --data-card-radius: 16px;
+  --data-card-background: light-dark(#ffffff, #24262b);
   --control-radius: 12px;
   --mark-radius: 8;
-  --card-shadow: 0 4px 12px rgb(0 0 0 / 1%);
-  --shadow: 0 8px 16px -4px rgb(0 0 0 / 12%);
-}
-
-:root:not([data-app-theme]),
-:root:is([data-app-theme="original"], [data-app-theme="codex-classic"]) {
-  --dashboard-background: light-dark(color-mix(in srgb, var(--background) 98.6%, var(--text)), var(--background));
-}
-
-/* Adaptive local usage palette. Native shell owns light/dark/system preference. */
-:root {
-  --background: light-dark(#f5f6f8, #161719);
-  --surface: light-dark(#ffffff, #1e2024);
-  --surface-raised: light-dark(#ffffff, #282a2f);
-  --control: light-dark(#ffffff, #26282d);
-  --control-hover: light-dark(#eef1f6, #32353c);
-  --text: light-dark(#1c222d, #eff1f5);
-  --secondary: light-dark(#5c6778, #9fa8b6);
-  --border: light-dark(#e2e6ed, #31343b);
-  --border-strong: light-dark(#cdd4df, #42464f);
-  --accent: light-dark(#246fe6, #8dbbff);
-  --accent-foreground: light-dark(#ffffff, #142540);
-  --data-card-background: light-dark(#ffffff, #24262b);
-  --data-card-radius: 16px;
   --card-shadow: none;
+  --shadow: 0 8px 16px -4px rgb(0 0 0 / 12%);
+  --accent-foreground: light-dark(#ffffff, #142540);
   --data-app-chrome-background: var(--background);
   --data-app-chrome-text: var(--text);
   /* Token colours. Neighbouring parts of one bar must tell apart at a glance:
@@ -81,17 +59,20 @@
   /* One colour for each agent, wherever usage is split by agent: Codex in its
      blue-purple, Claude Code in its orange, Anti Gravity in Google's blue with
      Google's rainbow for the fill of its bars. */
-  --agent-codex: light-dark(#5a5bd6, #8d8df0);
   --agent-codex-start: #4c8df6;
   --agent-codex-end: #6a5cf0;
   --agent-codex-fill: linear-gradient(90deg, var(--agent-codex-start) 0%, var(--agent-codex-end) 100%);
   --agent-claude: light-dark(#d97757, #e4936f);
   --agent-claude-fill: var(--agent-claude);
-  --agent-antigravity: light-dark(#3b7ef0, #74a6f6);
   --agent-antigravity-start: #4285f4;
   --agent-antigravity-mid1: #ea4335;
   --agent-antigravity-mid2: #fbbc05;
   --agent-antigravity-end: #34a853;
   --agent-antigravity-fill: linear-gradient(90deg, var(--agent-antigravity-start) 0%, var(--agent-antigravity-mid1) 34%, var(--agent-antigravity-mid2) 67%, var(--agent-antigravity-end) 100%);
   --attention: light-dark(#b76e00, #f0b24a);
+}
+
+:root:not([data-app-theme]),
+:root:is([data-app-theme="original"], [data-app-theme="codex-classic"]) {
+  --dashboard-background: light-dark(color-mix(in srgb, var(--background) 98.6%, var(--text)), var(--background));
 }

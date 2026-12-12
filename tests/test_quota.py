@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from backend.app import LogSync, export_snapshot
+from backend.app import LogSync
 from backend.engine import Engine
 from backend.quota import parse_quota
 from test_engine import context, usage

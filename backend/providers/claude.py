@@ -39,6 +39,7 @@ class Provider(LocalProvider):
             if not fresh:stats['unreadable_files']+=1
             if result is None:continue
             parsed[path]=result
+        self.files.prune(paths)
         # A sub-agent transcript lives under its session and carries the session's
         # id, so the file name is the only stable handle for the sub-agent itself.
         titles={path.stem:result['title'] for path,result in parsed.items() if path.parent.name!='subagents' and result['title']}
@@ -48,11 +49,9 @@ class Provider(LocalProvider):
             title=titles.get(session)
             if not title and not subagent:stats['untitled_sessions']+=1
             title=title or f'会话 {session[-8:]}'
-            for row in result['rows']:
-                row['title']=title+' · 子代理' if subagent else title
-                row['kind']='子代理' if subagent else '会话'
-                row['project']=result['project']
-            rows.extend(result['rows'])
+            rows.extend({**row,'title':title+' · 子代理' if subagent else title,
+                         'kind':'子代理' if subagent else '会话','project':result['project']}
+                        for row in result['rows'])
         return rows,len(paths),stats
 
     def _read(self,path):

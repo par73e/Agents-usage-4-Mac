@@ -63,6 +63,20 @@ export function initialView(saved, defaults = {}, index = null) {
   };
 }
 
+export function hasNoRecords(index) {
+  return index?.record_count === 0 && !(index.legacy_interval_count > 0) && !(index.quota_record_count > 0);
+}
+
+export function withLiveQuotaDiagnostics(index, liveStatus) {
+  if (!index || !liveStatus) return index;
+  const scan = { ...index.scan };
+  for (const key of ["quota_fetch_error", "quota_store_error", "quota_pending_count"]) {
+    delete scan[key];
+    if (liveStatus.scan?.[key] !== undefined) scan[key] = liveStatus.scan[key];
+  }
+  return { ...index, scan };
+}
+
 // Per-source status. Older snapshots carried only the Codex one.
 export function providerIndexes(queries = {}) {
   const indexes = {};
@@ -104,6 +118,7 @@ export function coverageNotes({ provider, index = {}, result, caveats = [], form
     // The CLI keeps no ledger; its records are read from the transcripts of its conversations.
     if (scan.cli_records > 0) notes.push(`其中 ${number(scan.cli_records)} 条记录来自 Anti Gravity CLI 的 ${number(scan.cli_tasks)} 个任务。`);
     if (index.quota_record_count > 0) notes.push(`账户额度快照 ${number(index.quota_record_count)} 条（起于 ${date(index.quota_first)}，通过本机 agy usage 在同步时记录）。`);
+    if (scan.quota_store_error) notes.push(`本轮有 ${scan.quota_pending_count} 条实时额度观测暂未写入本地索引（${scan.quota_store_error}），将在下次额度刷新时重试。`);
     if (scan.quota_fetch_error) notes.push(`本轮未能拉取 Anti Gravity 实时额度（${scan.quota_fetch_error}），保留此前已保存的快照。`);
   }
   if (scan.unreadable_files > 0) notes.push(`本轮有 ${number(scan.unreadable_files)} 个文件无法读取，保留之前成功索引的记录，稍后重试。`);

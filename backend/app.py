@@ -3,16 +3,14 @@ from __future__ import annotations
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 import argparse
-import functools
 import json
-import os
 import re
 import subprocess
 import threading
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from .engine import QueryError
-from .registry import PROVIDER_LABELS, ProviderRegistry
+from .registry import PROVIDER_LABELS, ProviderRegistry, RefreshFailed, combined_status
 
 PROJECT=Path(__file__).resolve().parents[1]
 PLUGIN_CACHE=Path.home()/'.codex/plugins/cache/openai-curated-remote/data-analytics'
@@ -127,8 +125,8 @@ def export_snapshot(registry, write=False):
                                '不上传日志、不调用模型推理接口；断网或 agy 未登录时保留此前已保存的本地快照。'],
                     'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读调用本机 agy usage --json，仅保存模型组、窗口、剩余百分比、预计重置时间与采样时刻到 var/usage.sqlite，不保存认证信息。'}]}}
     # One identity for every source: the page re-reads all rows when any of them changes.
-    identity=getattr(registry,'generation',status['generation'])
-    index_status=getattr(registry,'status',status)
+    index_status=combined_status({name:snapshot['status'] for name,snapshot in provider_snapshots.items()}) if hasattr(registry,'engines') else status
+    identity=index_status['generation']
     data['queries']['index_state']={'rows':[{'generation':identity,'status_json':json.dumps(index_status,ensure_ascii=False)}],'payloadColumns':['status_json'],'source':{'label':'本地索引状态','files':[{'label':'本地派生索引'}],'executedAt':status['updated_at']}}
     path=PROJECT/'web/src/data.json'
     if write and path.parent.exists():path.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
@@ -194,16 +192,20 @@ class LogSync:
 
     def status(self):
         with self.engine.lock:
-            quota_busy=bool(getattr(self.engine,'quota_refreshing',False))
+            status=self.engine.status
+            if providers:=status.get('providers'):
+                quota_busy=any(provider.get('quota_refreshing') for provider in providers.values())
+            else:
+                quota_busy=bool(getattr(self.engine,'quota_refreshing',False))
             # ``refresh_failures`` names the sources the last scan could not read.
-            return {**self.engine.status,'refreshing':self.refreshing,'quota_refreshing':quota_busy,'refresh_error':self.error,'refresh_failures':dict(self.failures),
+            return {**status,'refreshing':self.refreshing,'quota_refreshing':quota_busy,'refresh_error':self.error,'refresh_failures':dict(self.failures),
                     'checked_at':self.checked_at,'auto_sync':bool(self.thread and self.thread.is_alive()),'poll_interval':self.interval}
 
     def snapshot(self):
         with self.lock:
             if self.cached_generation!=self.engine.generation or self.cached_snapshot is None:
                 self.cached_snapshot=export_snapshot(self.engine)
-                self.cached_generation=self.engine.generation
+                self.cached_generation=self.cached_snapshot['queries']['index_state']['rows'][0]['generation']
             return self.cached_snapshot
 
     def start(self):
@@ -291,16 +293,24 @@ def main():
         except OSError:
             print(f'端口 {args.port} 已被使用。如果本程序已经启动，请打开 http://127.0.0.1:{args.port}，或使用 --port 选择其他端口。',flush=True)
             return
-    statuses=engine.refresh(wait_quota=args.prepare_only)
-    print('已索引 '+'；'.join(f'{PROVIDER_LABELS[name]} {status["record_count"]} 条响应' for name,status in statuses.items())+'。',flush=True)
-    if args.prepare_only:
-        (PROJECT/'var/reviewed.json').write_text(json.dumps(export_snapshot(engine,write=True),ensure_ascii=False));return
-    if not args.skip_build:build_dashboard(engine)
-    print(f'打开 http://127.0.0.1:{args.port}',flush=True)
-    server.sync.checked_at=statuses['codex']['updated_at']
-    print('手动同步模式：点击页面刷新按钮读取新增日志。',flush=True)
-    try:server.serve_forever()
-    except KeyboardInterrupt:pass
-    finally:server.sync.stop();server.server_close()
+    try:
+        try:
+            statuses=engine.refresh(wait_quota=args.prepare_only)
+        except RefreshFailed as exc:
+            if server is None:raise
+            server.sync.error=str(exc);server.sync.failures=exc.failures
+            statuses={name:provider.status for name,provider in engine.engines.items()}
+        print('已索引 '+'；'.join(f'{PROVIDER_LABELS[name]} {status["record_count"]} 条响应' for name,status in statuses.items())+'。',flush=True)
+        if args.prepare_only:
+            (PROJECT/'var/reviewed.json').write_text(json.dumps(export_snapshot(engine,write=True),ensure_ascii=False));return
+        server.sync.checked_at=datetime.now(timezone.utc).isoformat()
+        if not args.skip_build:build_dashboard(engine)
+        print(f'打开 http://127.0.0.1:{args.port}',flush=True)
+        print('手动同步模式：点击页面刷新按钮读取新增日志。',flush=True)
+        try:server.serve_forever()
+        except KeyboardInterrupt:pass
+    finally:
+        if server is not None:
+            server.sync.stop();server.server_close()
 
 if __name__=='__main__':main()

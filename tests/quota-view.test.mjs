@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText, quotaResetState, nextResetTickMs, quotaCycles, matchQuotaCycle, previousCycleRange} from '../web/src/content/dashboard/quota-view.js';
+import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText, quotaResetState, nextResetTickMs, quotaCheckAt, quotaCycles, matchQuotaCycle, previousCycleRange} from '../web/src/content/dashboard/quota-view.js';
 const bins = [{start_ms:100,end_ms:200},{start_ms:200,end_ms:500},{start_ms:500,end_ms:600}];
 const point=(time,remaining=50)=>({timestamp_ms:time,remaining_percent:remaining,snapshot_id:String(time)});
 test('exact snapshots share equal-width token bin edges, including partial bins',()=>{
@@ -194,4 +194,20 @@ test('quotaCycles derives independent pool cycles, deduplicates legacy keys, and
   assert.equal(codexGroups[0].cycles[1].start, '2026-12-11T12:32');
   assert.equal(codexGroups[0].cycles[1].end, '2026-12-11T17:33');
   assert.equal(matchQuotaCycle(codexGroups, { start: '2026-12-11T12:32', end: '2026-12-11T17:33' }, false, null)?.pillLabel, 'Plus 5小时');
+});
+
+
+test('quota clock observes five-minute countdowns and the two exact verification deadlines',()=>{
+  const reset=Date.parse('2026-12-11T10:00:00Z');
+  const point={resets_at:new Date(reset).toISOString(),remaining_percent:70,timestamp_ms:reset-300_000};
+  assert.equal(nextResetTickMs([point],reset-183_000),1000);
+  assert.equal(quotaCheckAt(point),reset+3000);
+  assert.equal(nextResetTickMs([point],reset-1,quotaCheckAt(point)),1000);
+  assert.equal(nextResetTickMs([point],reset+1000,quotaCheckAt(point)),2000);
+  const firstAt=reset+19_000;
+  const retry=quotaCheckAt(point,{count:1,lastAt:firstAt});
+  assert.equal(retry,reset+54_000);
+  assert.equal(nextResetTickMs([point],firstAt,retry),35_000);
+  assert.equal(quotaCheckAt(point,{count:2,lastAt:retry}),Infinity);
+  assert.equal(quotaCheckAt({...point,remaining_percent:100}),Infinity);
 });

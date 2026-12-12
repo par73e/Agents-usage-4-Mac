@@ -15,15 +15,41 @@ export function zonedTime(zone, year, month, day, hour, minute) {
   return moment;
 }
 
-// The first moment at or after ``moment`` whose wall clock in the zone is a
-// whole multiple of ``step`` minutes into its day.
+const localDay = p => Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day));
+const localTime = p => localDay(p) + (Number(p.hour) * 60 + Number(p.minute)) * MINUTE;
+
+function dayTicks(day, zone, step) {
+  // Offset changes are detected on the UTC timeline, while slots advance in
+  // local calendar time. Round-tripping also distinguishes repeated times.
+  const offsets = new Set([-DAY, 0, DAY, 2 * DAY].map(delta => localTime(clockParts(day + delta, zone)) - (day + delta)));
+  const ticks = [];
+  for (let slot = day; slot < day + DAY; slot += step * MINUTE) {
+    const candidates = [...offsets].map(offset => slot - offset).sort((a, b) => a - b);
+    const valid = candidates.filter(ms => localTime(clockParts(ms, zone)) === slot);
+    if (step < 1440) ticks.push(...valid);
+    else if (valid.length) ticks.push(valid[0]);
+    else if (localDay(clockParts(candidates.at(-1), zone)) === day) {
+      // If midnight was skipped, find the first valid minute of this date.
+      let before = candidates[0], after = candidates.at(-1);
+      while (after - before > MINUTE) {
+        const middle = before + Math.floor((after - before) / (2 * MINUTE)) * MINUTE;
+        if (localDay(clockParts(middle, zone)) < day) before = middle;
+        else after = middle;
+      }
+      ticks.push(after);
+    }
+  }
+  return ticks.sort((a, b) => a - b);
+}
+
+// The first valid cadence boundary at or after the actual instant.
 export function roundUp(moment, zone, step) {
-  const p = clockParts(moment, zone), year = Number(p.year), month = Number(p.month), day = Number(p.day);
-  const into = Number(p.hour) * 60 + Number(p.minute);
-  const slot = Math.ceil(into / step) * step;
-  if (slot < DAY / MINUTE) return zonedTime(zone, year, month, day, Math.floor(slot / 60), slot % 60);
-  const next = clockParts(zonedTime(zone, year, month, day, 0, 0) + DAY, zone);
-  return zonedTime(zone, Number(next.year), Number(next.month), Number(next.day), 0, 0);
+  let day = localDay(clockParts(moment, zone));
+  for (;;) {
+    const next = dayTicks(day, zone, step).find(ms => ms >= moment);
+    if (next !== undefined) return next;
+    day += DAY;
+  }
 }
 
 // Cadences from coarse to fine: a day, half a day, six hours, three hours.
@@ -42,18 +68,26 @@ export function timeTicks(bins, timezone, width, spacing = 74) {
     while (low < high) { const middle = Math.ceil((low + high) / 2); if (bins[middle].start_ms <= ms) low = middle; else high = middle - 1; }
     return low;
   };
-  const label = ms => {
+  const dayStart = localDay(clockParts(start, timezone)), dayEnd = localDay(clockParts(end, timezone));
+  const label = (ms, daily) => {
     const p = clockParts(ms, timezone);
-    return p.hour === "00" && p.minute === "00" ? `${p.month}/${p.day}` : `${p.hour}:${p.minute}`;
+    return daily || p.hour === "00" && p.minute === "00" ? `${p.month}/${p.day}` : `${p.hour}:${p.minute}`;
   };
   for (const step of CADENCES) {
-    const found = [];
-    for (let ms = roundUp(start, timezone, step); ms < end && found.length < 400; ms = roundUp(ms + step * MINUTE, timezone, step)) found.push({ ms, index: bucketOf(ms) });
-    // A bucket wider than the cadence keeps the first of the times it holds.
-    const once = found.filter((tick, order) => !order || tick.index !== found[order - 1].index);
+    const once = [];
+    for (let day = dayStart; day <= dayEnd; day += DAY) {
+      for (const ms of dayTicks(day, timezone, step)) {
+        if (ms < start || ms >= end) continue;
+        const index = bucketOf(ms);
+        if (!once.length || index > once.at(-1).index) once.push({ ms, index });
+      }
+    }
     const stride = Math.max(1, Math.ceil(once.length / fit));
-    const ticks = once.filter((_tick, order) => order % stride === 0);
-    if (ticks.length >= 3 || step === CADENCES.at(-1)) return ticks.map(tick => ({ index: tick.index, text: label(tick.ms), at: tick.ms }));
+    // For multi-year views, include the last label when sampling the full span.
+    const ticks = once.length > 400 && stride > 1 && fit > 1
+      ? Array.from({ length: fit }, (_, i) => once[Math.round(i * (once.length - 1) / (fit - 1))])
+      : once.filter((_tick, order) => order % stride === 0);
+    if (ticks.length >= 3 || step === CADENCES.at(-1)) return ticks.map(tick => ({ index: tick.index, text: label(tick.ms, step === 1440), at: tick.ms }));
   }
   return [];
 }
@@ -64,4 +98,12 @@ export function timeTicks(bins, timezone, width, spacing = 74) {
 export function axisName(bin, timezone) {
   const p = clockParts(bin.start_ms, timezone);
   return p.hour === "00" && p.minute === "00" ? bin.label.split(" ")[0] : bin.label;
+}
+
+// Identical wall-clock labels on either side of a clock change carry their offset.
+export function periodLabels(bins, timezone) {
+  const labels = bins.map(bin => axisName(bin, timezone));
+  const counts = new Map();
+  for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
+  return labels.map((label, index) => counts.get(label) > 1 && bins[index].offset ? `${label} ${bins[index].offset}` : label);
 }

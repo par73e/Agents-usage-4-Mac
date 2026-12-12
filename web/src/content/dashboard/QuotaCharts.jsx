@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, ChartMark, ChartTooltip, DataComponent, InfoTooltip, Switch } from "../../data-app-public.jsx";
 import { timeTicks } from "./time-ticks.js";
-import { QUOTA_LEFT, QUOTA_RIGHT, nextResetTickMs, planLabel, quotaAccounts, quotaChartOrder, quotaEventBand, quotaMarks, quotaLatest, quotaPosition, quotaResetState, quotaTone, quotaView, retainQuotaRows, windowLabel } from "./quota-view.js";
+import { QUOTA_LEFT, QUOTA_RIGHT, nextResetTickMs, planLabel, quotaAccounts, quotaCheckAt, quotaChartOrder, quotaEventBand, quotaMarks, quotaLatest, quotaPosition, quotaResetState, quotaTone, quotaView, retainQuotaRows, windowLabel } from "./quota-view.js";
 import { daysAgo } from "./format.js";
 import { zoneMinute } from "./range-compare.js";
 import "./quota.css";
@@ -144,24 +144,36 @@ export function QuotaUnavailable({ provider }) {
 // What is left, for every plan the logs name: one line per plan and window with the
 // latest observation and the reset it expected then. The charts that show how it got
 // there follow below, folded away until opened.
-function useQuotaClock(points) {
+function useQuotaClock(points, rows, isAg, end, quotaRefreshing, onRefreshQuota) {
   const [now, setNow] = useState(() => Date.now());
+  const autoChecked = useRef(new Map());
   useEffect(() => {
-    let timer = 0;
-    const schedule = () => {
+    let timer;
+    const tick = () => {
       clearTimeout(timer);
-      if (typeof document !== "undefined" && document.hidden) return;
-      const delay = nextResetTickMs(points, Date.now());
-      timer = setTimeout(() => { setNow(Date.now()); schedule(); }, delay);
+      if (document.hidden) return;
+      const current = Date.now();
+      setNow(current);
+      let nextCheck = Infinity, shouldCheck = false;
+      if (isAg && end >= current - 15 * 60_000 && onRefreshQuota && !quotaRefreshing) {
+        for (const { window, point } of rows) {
+          const key = `${window.key}|${point.resets_at}`;
+          let record = autoChecked.current.get(key);
+          if (quotaCheckAt(point, record) <= current) {
+            record = { count: (record?.count || 0) + 1, lastAt: current };
+            autoChecked.current.set(key, record);
+            shouldCheck = true;
+          }
+          nextCheck = Math.min(nextCheck, quotaCheckAt(point, record));
+        }
+      }
+      if (shouldCheck) void onRefreshQuota("antigravity");
+      timer = setTimeout(tick, nextResetTickMs(points, current, nextCheck));
     };
-    const onVisible = () => {
-      if (!document.hidden) { setNow(Date.now()); schedule(); }
-      else clearTimeout(timer);
-    };
-    schedule();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [points]);
+    tick();
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [points, rows, isAg, end, quotaRefreshing, onRefreshQuota]);
   return now;
 }
 
@@ -173,30 +185,10 @@ function QuotaAccounts({ result, windows, sourceRows, provider, fetchError, quot
   const zone = result.timezone;
   const rows = useMemo(() => groups.flatMap(group => group.windows.map((window, index) => ({ group, window, index, point: quotaLatest(window) }))), [groups]);
   const points = useMemo(() => rows.map(row => row.point), [rows]);
-  const now = useQuotaClock(points);
-  const autoChecked = useRef(new Map());
-  const reachesNow = Date.parse(result.end) > now - DAY;
-  const includesNow = Date.parse(result.end) >= now - 15 * 60_000;
-  // For Anti Gravity, automatically trigger a quiet live quota check once a window passes its scheduled reset time.
-  useEffect(() => {
-    if (!isAg || !includesNow || !onRefreshQuota || quotaRefreshing) return;
-    if (typeof document !== "undefined" && document.hidden) return;
-    let shouldCheck = false;
-    for (const { window, point } of rows) {
-      const state = quotaResetState(point, now);
-      if (!state.expectedReset || state.msLeft == null || state.msLeft > -3000) continue;
-      const token = `${window.key}|${point.resets_at}`;
-      const record = autoChecked.current.get(token);
-      if (!record) {
-        autoChecked.current.set(token, { count: 1, lastAt: now });
-        shouldCheck = true;
-      } else if (record.count === 1 && now - record.lastAt >= 35_000) {
-        autoChecked.current.set(token, { count: 2, lastAt: now });
-        shouldCheck = true;
-      }
-    }
-    if (shouldCheck) void onRefreshQuota("antigravity");
-  }, [isAg, includesNow, now, rows, quotaRefreshing, onRefreshQuota]);
+  const end = Date.parse(result.end);
+  const now = useQuotaClock(points, rows, isAg, end, quotaRefreshing, onRefreshQuota);
+  const reachesNow = end > now - DAY;
+  const includesNow = end >= now - 15 * 60_000;
   const ids = new Set(rows.map(row => row.point.snapshot_id));
   const evidence = sourceRows.filter(row => ids.has(row.snapshot_id));
   const resetReadyLabels = includesNow

@@ -4,7 +4,7 @@
 .usage-quota-latest strong { font-size:20px; font-weight:600; }
 .usage-quota-latest[data-tone="critical"] strong { color:var(--negative); }
 .usage-quota-latest[data-tone="low"] strong { color:var(--attention); }
-.usage-quota-latest span,.usage-quota-meta,.usage-quota-legend,.usage-quota-note { font-size:11px; color:var(--secondary); }
+.usage-quota-latest span,.usage-quota-meta,.usage-quota-legend { font-size:11px; color:var(--secondary); }
 .usage-quota-meta { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:14px; }
 .usage-quota-legend { display:flex; flex-wrap:wrap; gap:16px; margin-bottom:8px; }
 .usage-quota-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin-bottom:8px; }
@@ -24,8 +24,6 @@
 .usage-quota-point.is-recovery>span { width:5px; height:5px; }
 .usage-quota-point:hover>span,.usage-quota-point:focus-visible>span { width:5px; height:5px; }
 .usage-quota-point:focus-visible { outline:2px solid var(--quota-line); outline-offset:2px; }
-.usage-quota-no-points { position:absolute; top:85px; left:80px; right:16px; margin:0; color:var(--secondary); font-size:12px; line-height:1.7; text-align:center; }
-.usage-quota-note { line-height:1.7; margin:13px 0 0; }
 .usage-quota-events { border-top:1px solid var(--border); margin-top:16px; padding-top:14px; }
 .usage-quota-events summary { cursor:pointer; font-size:12px; color:var(--text); }
 .usage-quota-event-table { overflow:auto; max-height:300px; margin-top:10px; }
@@ -37,7 +35,6 @@
 .usage-quota-event-table th:nth-child(2) { text-align:right; }
 .usage-quota-event-table td>strong { font-weight:500; }
 .usage-quota-event-table td>span,.usage-quota-event-table td>small { display:block; color:var(--secondary); margin-top:5px; font-size:10px; }
-.usage-quota-empty { color:var(--secondary); font-size:13px; padding:22px 0; line-height:1.8; }
 @media (max-width:650px) { .usage-quota-latest { flex-direction:column; align-items:flex-end; gap:3px; }.usage-quota-latest span { font-size:10px; }.usage-quota-legend { gap:10px; } }
 
 /* ---------- A range without records, and plain words ---------- */
@@ -96,7 +93,6 @@
 .usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-rel { font-size:9.5px; }
 .usage-quota-account-table tr[data-window-tier="secondary"] .usage-quota-reset-chip { font-size:9.5px; padding:0 6px; line-height:1.45; }
 .usage-quota-account-table .usage-stale-chip { margin-left:8px; vertical-align:1px; }
-.usage-quota-account-note { margin:12px 0 0; font-size:11px; line-height:1.7; color:var(--secondary); }
 .usage-quota-fetch-note { margin:8px 0 0; font-size:11px; line-height:1.6; color:var(--attention); }
 /* The charts under the summary open from one line, like the totals table. */
 .usage-quota-details>summary { display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:2px 2px; font-size:12px; color:var(--secondary); }

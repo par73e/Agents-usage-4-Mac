@@ -103,6 +103,22 @@ class LiveSyncTest(unittest.TestCase):
         with urllib.request.urlopen(base + '/api/v1/snapshot', timeout=2) as response:
             self.assertEqual(len(json.load(response)['queries']['usage']['rows']), 2)
 
+    def test_query_rejects_malformed_input_as_http_400(self):
+        server=Server(('127.0.0.1',0),self.engine)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(thread.join,2)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url=f'http://127.0.0.1:{server.server_address[1]}/api/v1/query'
+        body={'start':'2026-10-22T00:00','end':'2026-10-24T00:00','timezone':'UTC'}
+        for invalid in ({'start':None},{'end':12},{'sessions':[]},{'sessions':{'ids':'id'}},{'sessions':{'ids':[1]}}):
+            with self.subTest(invalid=invalid),self.assertRaises(urllib.error.HTTPError) as result:
+                request=urllib.request.Request(url,data=json.dumps({**body,**invalid}).encode())
+                urllib.request.urlopen(request,timeout=2)
+            self.assertEqual(result.exception.code,400)
+            result.exception.close()
+
     def test_http_auto_snapshot_and_manual_sync(self):
         server = Server(('127.0.0.1', 0), self.engine, interval=0.02)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

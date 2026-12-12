@@ -5,8 +5,13 @@ import { displayMinute, moveEndpointDay } from "./date-range.js";
 // capture. Capture belongs to the stable control root, not a moving date cell.
 export function useEndpointDrag({ root, open, range, onPreview, onEdit, onMonth }) {
   const latest = useRef(); latest.current = { range, onPreview, onEdit, onMonth };
-  const gesture = useRef(null), hold = useRef(null), edge = useRef(null), blockedClick = useRef(false);
+  const gesture = useRef(null), hold = useRef(null), edge = useRef(null), blockedClick = useRef(false), clickRelease = useRef(null);
   const [drag, setDrag] = useState(null);
+  function unblockClick() {
+    clearTimeout(clickRelease.current);
+    clickRelease.current = null;
+    blockedClick.current = false;
+  }
   function stopEdge() { if (edge.current) clearInterval(edge.current.timer); edge.current = null; }
   function release() {
     clearTimeout(hold.current); stopEdge();
@@ -16,7 +21,7 @@ export function useEndpointDrag({ root, open, range, onPreview, onEdit, onMonth 
   }
   function begin(event, index) {
     if (event.button !== 0 || !latest.current.range.every(Boolean)) return;
-    release(); blockedClick.current = false;
+    release(); unblockClick();
     const current = { id: event.pointerId, index, x: event.clientX, y: event.clientY,
       phase: "pending", base: [...latest.current.range] };
     gesture.current = current;
@@ -29,7 +34,7 @@ export function useEndpointDrag({ root, open, range, onPreview, onEdit, onMonth 
     }, 100);
   }
   useEffect(() => {
-    if (!open) { release(); setDrag(null); return; }
+    if (!open) { release(); unblockClick(); setDrag(null); return; }
     const move = event => {
       const current = gesture.current;
       if (!current || current.id !== event.pointerId) return;
@@ -61,16 +66,19 @@ export function useEndpointDrag({ root, open, range, onPreview, onEdit, onMonth 
     const finish = event => {
       const current = gesture.current;
       if (!current || current.id !== event.pointerId) return;
-      if (current.phase === "dragging") setDrag({ active: false, index: current.index, text: "日期已调整，可继续改时分，点击「应用时间范围」生效" });
+      if (current.phase === "dragging") {
+        setDrag({ active: false, index: current.index, text: "日期已调整，可继续改时分，点击「应用时间范围」生效" });
+        clickRelease.current = setTimeout(unblockClick, 0);
+      }
       release();
     };
     const cancel = () => {
       if (gesture.current?.phase === "dragging") latest.current.onPreview(gesture.current.base);
-      release(); blockedClick.current = false; setDrag(null);
+      release(); unblockClick(); setDrag(null);
     };
     const key = event => { if (event.key === "Escape") cancel(); };
     const click = event => {
-      if (blockedClick.current) { event.preventDefault(); event.stopPropagation(); blockedClick.current = false; }
+      if (blockedClick.current) { event.preventDefault(); event.stopPropagation(); unblockClick(); }
     };
     document.addEventListener("pointermove", move, { passive: false });
     document.addEventListener("pointerup", finish);
@@ -79,7 +87,7 @@ export function useEndpointDrag({ root, open, range, onPreview, onEdit, onMonth 
     root.current?.addEventListener("click", click, true);
     const node = root.current;
     return () => {
-      release();
+      release(); unblockClick();
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", finish);
       document.removeEventListener("pointercancel", cancel);
