@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -604,6 +605,33 @@ class RegistryTest(unittest.TestCase):
         self.assertTrue(completed_while_locked)
         self.assertEqual(statuses[0]['providers']['codex']['generation'],provider.generation)
         self.assertEqual(statuses[0]['generation'],self.registry.generation)
+
+    def test_a_quota_save_during_a_log_read_waits_for_it(self):
+        # SQLite answers a read that turns into a write with ``database is locked`` at
+        # once while another connection waits to commit, whatever the timeout.
+        codex,gravity=self.registry.engine('codex'),self.registry.engine('antigravity')
+        reading,go_on=threading.Event(),threading.Event()
+        class Pausing(sqlite3.Connection):
+            # The log read of the new file, stopped after its first query of the index, inside its transaction.
+            def execute(self,sql,parameters=()):
+                cursor=super().execute(sql,parameters)
+                if parameters and str(parameters[0]).endswith('two.jsonl'):reading.set();go_on.wait(5)
+                return cursor
+        (self.root/'codex/sessions/two.jsonl').write_text(json.dumps(context())+'\n'+json.dumps(usage('r2'))+'\n')
+        codex.connect=lambda:sqlite3.connect(codex.database,timeout=10,factory=Pausing)
+        failures=[]
+        def attempt(work):
+            try:work()
+            except Exception as exc:failures.append(exc)
+        reader=threading.Thread(target=attempt,args=(codex.refresh,));reader.start()
+        self.assertTrue(reading.wait(5))
+        sample=antigravity.parse_agy_usage({'command':{'data':{'groups':[{'name':'Gemini','buckets':[{'id':'gemini','window':'5h','remaining_fraction':0.5}]}]}}},datetime(2026,11,24,tzinfo=timezone.utc))
+        saver=threading.Thread(target=attempt,args=(lambda:gravity._save_quota(sample),));saver.start()
+        time.sleep(0.2);go_on.set()
+        reader.join(5);saver.join(5)
+        self.assertEqual(failures,[])
+        self.assertIn('r2',[row['response_id'] for row in codex.rows])
+        self.assertEqual(gravity._load_quota(),sample)
 
     def test_identity_follows_any_single_source(self):
         before=self.registry.generation

@@ -14,6 +14,7 @@ import subprocess
 import threading
 from urllib.parse import unquote, urlparse
 from .local import LocalProvider, ParsedFiles, count, generation_of
+from ..engine import INDEX_WRITERS
 from ..quota import deduplicate_quota
 
 EFFORTS={'none','minimal','low','medium','high','xhigh','max','ultra'}
@@ -247,7 +248,7 @@ class Provider(LocalProvider):
         self._quota_last_fetched=0
         if self.database:
             self.database.parent.mkdir(parents=True,exist_ok=True)
-            with closing(sqlite3.connect(self.database,timeout=10)) as db, db:
+            with INDEX_WRITERS, closing(sqlite3.connect(self.database,timeout=10)) as db, db:
                 db.execute('CREATE TABLE IF NOT EXISTS antigravity_quota_snapshots(snapshot_id TEXT PRIMARY KEY,timestamp_ms INTEGER NOT NULL,data TEXT NOT NULL)')
 
     def _load_quota(self):
@@ -276,7 +277,8 @@ class Provider(LocalProvider):
             pending=dict(self._quota_pending)
         if not pending:return
         try:
-            with closing(sqlite3.connect(self.database,timeout=10)) as db, db:
+            # The quota table shares the Codex index: wait for its log read rather than collide with it.
+            with INDEX_WRITERS, closing(sqlite3.connect(self.database,timeout=10)) as db, db:
                 db.executemany('INSERT OR IGNORE INTO antigravity_quota_snapshots(snapshot_id,timestamp_ms,data) VALUES(?,?,?)',
                                [(key,row['timestamp_ms'],json.dumps(row,ensure_ascii=False)) for key,row in pending.items()])
         except sqlite3.Error as exc:

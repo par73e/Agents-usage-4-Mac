@@ -17,6 +17,12 @@ from .legacy_intervals import snapshot as legacy_snapshot, build_intervals, allo
 
 UTC=timezone.utc
 FIELDS=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens']
+# Every write to the index takes its turn, whichever source it is for. SQLite
+# answers a connection that holds a read lock and asks for a write lock with
+# ``database is locked`` at once while another connection waits to commit,
+# whatever the timeout. The log read and the Anti Gravity quota save are two
+# such connections writing one file, so they are kept apart.
+INDEX_WRITERS=threading.Lock()
 
 class QueryError(ValueError):
     pass
@@ -131,7 +137,7 @@ class Engine:
         self.root=root.expanduser().resolve(); self.database=database
         database.parent.mkdir(parents=True,exist_ok=True)
         self.lock=threading.RLock(); self.rows=[]; self.quota_rows=[]; self.legacy_rows=[]; self.status=initial_status(self); self.generation=''
-        with closing(self.connect()) as c, c:
+        with INDEX_WRITERS, closing(self.connect()) as c, c:
             c.executescript('''CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,inode TEXT,size INTEGER,mtime INTEGER,prefix TEXT,checkpoint TEXT,offset INTEGER,state TEXT);
             CREATE TABLE IF NOT EXISTS occurrences(file TEXT,response TEXT,data TEXT,PRIMARY KEY(file,response));
             CREATE INDEX IF NOT EXISTS response_idx ON occurrences(response);
@@ -287,7 +293,10 @@ class Engine:
     def refresh(self):
         with self.lock:
             began=time.monotonic(); stats=Counter(); paths=log_paths(self.root)
-            with closing(self.connect()) as c, c:
+            # The lock is held around the whole read, not one file: a save landing
+            # between two files' transactions would find no gap to commit in. What
+            # follows the read touches the index no more and does not wait for it.
+            with INDEX_WRITERS, closing(self.connect()) as c, c:
                 active={str(p) for p in paths}
                 for (old,) in c.execute('SELECT path FROM files').fetchall():
                     if old not in active:
