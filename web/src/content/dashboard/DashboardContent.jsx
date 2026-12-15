@@ -12,6 +12,7 @@ import { groupModels, modelId } from "./models.js";
 import { useAgentModels, usePreviousPeriod } from "./use-range-compare.js";
 import { quietRange } from "./range-compare.js";
 import { post } from "./api.js";
+import { useAccountQuotas } from "./use-live-usage.js";
 import { exact } from "./format.js";
 import { localMinute, presetRange } from "./date-range.js";
 import { PROVIDERS, providerByKey, isProvider, initialView, parseStored, providerIndexes, quotaAvailable, compactionAvailable, coverageNotes, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText, hasNoRecords, withLiveQuotaDiagnostics } from "./providers.js";
@@ -124,6 +125,9 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   const codexCompaction = provider.key === "codex" ? includeCompaction : parseStored(read("view:codex"))?.includeCompaction ?? true;
   const comparison = usePreviousPeriod({ provider, generation: index?.generation, applied, includeCompaction, selection, reconcile, refreshKey: localRefresh?.checkedAt });
   const agentModels = useAgentModels({ applied, indexes, reconcile, refreshKey: localRefresh?.checkedAt, codexCompaction });
+  // Magpie reads the balance of each Codex account. Asked beside the first usage query, so the
+  // summary is drawn once with the reading, not drawn by the logs and then redrawn.
+  const accountQuotas = useAccountQuotas(provider.key === "codex");
   // The empty stretch at one end of the range, when it is most of what is shown.
   const quiet = useMemo(() => quietRange(result, zone), [result, zone]);
   const showRange = range => { setApplied({ start: range.start, end: range.end, timezone: applied.timezone }); setFollowNow(false); setRelativeKey(null); };
@@ -213,7 +217,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
         {isZoomed && <button type="button" className="usage-zoom-reset" onClick={() => setZoom([0, result.bins.length - 1])}>重置缩放</button>}
       </div>}
       <TotalUsageChart result={plotResult} quiet={quiet} mode={mode} provider={provider} comparison={comparison} onTrimRange={showRange} />
-      {quotaAvailable(index) ? <QuotaCharts provider={provider} index={displayIndex} result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} quotaRefreshing={Boolean(localRefresh?.quotaRefreshing)} onRefreshQuota={localRefresh?.refreshQuota} /> : <QuotaUnavailable provider={provider} />}
+      {quotaAvailable(index) ? <QuotaCharts provider={provider} index={displayIndex} result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} accountQuotas={accountQuotas} quotaRefreshing={Boolean(localRefresh?.quotaRefreshing)} onRefreshQuota={localRefresh?.refreshQuota} /> : <QuotaUnavailable provider={provider} />}
       <ModelRanking state={agentModels} provider={provider} merge={mergeVariants} onMergeChange={setMergeVariants} currentModelKeys={currentModelKeys} onJumpModel={jumpToModel} onSelectProvider={onProviderChange} />
       <SessionRanking options={result.options || EMPTY} selection={selection} provider={provider} onSelect={pickSession} timezone={zone} />
       {result.models.length ? <section className="usage-models-section" aria-label="各模型用量">

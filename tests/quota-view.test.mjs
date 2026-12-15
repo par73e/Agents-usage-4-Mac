@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, quotaTone, resetRelativeText, quotaResetState, nextResetTickMs, quotaCheckAt, quotaCycles, matchQuotaCycle, previousCycleRange} from '../web/src/content/dashboard/quota-view.js';
+import {quotaPosition, quotaView, quotaMarks, quotaEventBand, retainQuotaRows, windowLabel, planLabel, quotaLatest, quotaAccounts, quotaChartOrder, accountSummary, readingAge, quotaTone, resetRelativeText, quotaResetState, nextResetTickMs, quotaCheckAt, quotaCycles, matchQuotaCycle, previousCycleRange} from '../web/src/content/dashboard/quota-view.js';
 const bins = [{start_ms:100,end_ms:200},{start_ms:200,end_ms:500},{start_ms:500,end_ms:600}];
 const point=(time,remaining=50)=>({timestamp_ms:time,remaining_percent:remaining,snapshot_id:String(time)});
 test('exact snapshots share equal-width token bin edges, including partial bins',()=>{
@@ -210,4 +210,31 @@ test('quota clock observes five-minute countdowns and the two exact verification
   assert.equal(nextResetTickMs([point],firstAt,retry),35_000);
   assert.equal(quotaCheckAt(point,{count:2,lastAt:retry}),Infinity);
   assert.equal(quotaCheckAt({...point,remaining_percent:100}),Infinity);
+});
+const NOW=Date.parse('2026-12-15T03:30:00Z'),GAP=15*60_000,DAY=86_400_000;
+// A reading Magpie made of one account: its label tells accounts apart, each window holds one reading.
+const account=(at,label='a•••ne@example.com')=>({label,plan:'plus',windows:[10080,300].map(window_minutes=>({key:`${label}:${window_minutes}`,window_minutes,points:[{timestamp_ms:at,remaining_percent:40}]}))});
+test("Magpie's reading stands in while the range reaches the present and it is not a day old",()=>{
+  const accounts=[account(NOW-60_000)];
+  assert.equal(accountSummary(accounts,NOW,NOW),accounts);
+  // The logs may hold newer records: the reading still names each account, which they cannot.
+  assert.equal(accountSummary(accounts,NOW+60_000,NOW),accounts);
+  // A reading exactly a day old is still shown; one older is history.
+  assert.equal(accountSummary([account(NOW-DAY)],NOW,NOW).length,1);
+  assert.equal(accountSummary([account(NOW-DAY-1)],NOW,NOW),null);
+});
+test("the logs' summary is shown for a range that ends before the present, or without a reading",()=>{
+  assert.equal(accountSummary([account(NOW)],NOW-GAP-1,NOW),null);
+  // A range ending within a gap of the present still reaches it.
+  assert.equal(accountSummary([account(NOW)],NOW-GAP,NOW).length,1);
+  for(const accounts of [null,undefined,[],[{label:'a',plan:'plus',windows:[]}]])assert.equal(accountSummary(accounts,NOW,NOW),null);
+  // What counts is the newest reading, not the account listed first.
+  assert.equal(accountSummary([account(NOW-DAY,'o•••ld@example.com'),account(NOW,'n•••ew@example.com')],NOW,NOW).length,2);
+});
+test('a reading older than a gap is said beside its time, in minutes, then hours, then days',()=>{
+  assert.equal(readingAge(NOW-14*60_000,NOW),'');
+  assert.equal(readingAge(NOW-15*60_000,NOW),'已 15 分钟没有新读数');
+  assert.equal(readingAge(NOW-59*60_000-59_000,NOW),'已 59 分钟没有新读数');
+  assert.equal(readingAge(NOW-3*3600_000,NOW),'已 3 小时没有新读数');
+  assert.equal(readingAge(NOW-26*3600_000,NOW),'已 1 天没有新读数');
 });

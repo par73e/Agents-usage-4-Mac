@@ -103,3 +103,33 @@ export function useLiveUsage(initialSnapshot, enabled) {
   const control = useMemo(() => enabled ? { ...state, refresh, reconcile, refreshQuota } : undefined, [enabled, state, refresh, reconcile, refreshQuota]);
   return { snapshot, control };
 }
+
+// What Magpie has read of each Codex account: the balances of each account,
+// which the logs do not name. Read every half-minute while the page is on
+// screen; a failed read keeps the last.
+export function useAccountQuotas(enabled) {
+  const [state, setState] = useState({ accounts: null, error: "" });
+  useEffect(() => {
+    if (!enabled) return;
+    let timer = 0, active = true, reading = false;
+    const read = async () => {
+      clearTimeout(timer);
+      // A hidden page stops until it is on screen again; a read in flight reads again once it lands.
+      if (document.hidden || reading) return;
+      reading = true;
+      try {
+        const { accounts } = await jsonRequest("/api/v1/quota/accounts");
+        if (active) setState({ accounts, error: "" });
+      } catch (error) {
+        if (active) setState(current => ({ ...current, error: error.name === "AbortError" ? "本机服务响应超时" : error.message }));
+      } finally {
+        reading = false;
+        if (active) timer = setTimeout(read, 30_000);
+      }
+    };
+    void read();
+    document.addEventListener("visibilitychange", read);
+    return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", read); };
+  }, [enabled]);
+  return state;
+}

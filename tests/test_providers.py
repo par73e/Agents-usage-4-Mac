@@ -690,7 +690,7 @@ class RegistryTest(unittest.TestCase):
     def test_a_lone_codex_engine_keeps_its_snapshot_shape(self):
         engine=Engine(self.root/'codex',self.root/'lone.sqlite');engine.refresh()
         data=export_snapshot(engine)
-        self.assertEqual(set(data['queries']),{'usage','legacy_usage','quota','providers','index_state'})
+        self.assertEqual(set(data['queries']),{'usage','legacy_usage','quota','quota_accounts','providers','index_state'})
         self.assertEqual(data['queries']['index_state']['rows'][0]['generation'],engine.generation)
         self.assertEqual(engine.status['capabilities'],['legacy_history','quota_snapshots','compaction_filter'])
 

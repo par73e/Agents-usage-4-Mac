@@ -124,6 +124,25 @@ export function quotaChartOrder(windows) {
   const shown = new Set(summary.map(window => window.key));
   return [...summary, ...windows.filter(window => !shown.has(window.key))];
 }
+// What the summary shows: Magpie's reading of each Codex account, or the logs.
+// Magpie names each account, which the logs do not, so its latest reading
+// stands in while the range reaches into the present. It reads in spells, not
+// all day: a reading a day old or more is history, as a log record is, and the
+// logs answer instead.
+export function accountSummary(accounts, end, now) {
+  if (!accounts?.length || end < now - 15 * 60_000) return null;
+  const read = Math.max(...accounts.flatMap(group => group.windows.map(window => quotaLatest(window).timestamp_ms)));
+  return read >= now - 86_400_000 ? accounts : null;
+}
+// How long ago Magpie read a balance, once that is longer than a gap: it reads
+// in spells of about a minute. Under that, the time beside it is enough.
+export function readingAge(sampledMs, now) {
+  const minutes = Math.floor((now - sampledMs) / 60_000);
+  if (minutes < 15) return "";
+  if (minutes < 60) return `已 ${minutes} 分钟没有新读数`;
+  const hours = Math.floor(minutes / 60);
+  return `已 ${hours < 24 ? `${hours} 小时` : `${Math.floor(hours / 24)} 天`}没有新读数`;
+}
 export function quotaView(window, bins, zoom) {
   const visibleBins = bins.slice(zoom[0], zoom[1] + 1);
   if (!visibleBins.length) return { bins: [], points: [], context: null, events: [], start: 0, end: 1 };

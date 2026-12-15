@@ -10,6 +10,7 @@ import threading
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from .engine import QueryError
+from .magpie_quotas import MagpieQuotas
 from .registry import PROVIDER_LABELS, ProviderRegistry, RefreshFailed, combined_status
 
 PROJECT=Path(__file__).resolve().parents[1]
@@ -124,6 +125,15 @@ def export_snapshot(registry, write=False):
                                '按模型组（如 Gemini Models、Claude and GPT models）分组；不返回套餐名、账号身份或付费 AI Credits 数值余额。',
                                '不上传日志、不调用模型推理接口；断网或 agy 未登录时保留此前已保存的本地快照。'],
                     'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读调用本机 agy usage --json，仅保存模型组、窗口、剩余百分比、预计重置时间与采样时刻到 var/usage.sqlite，不保存认证信息。'}]}}
+    # Magpie's reading of each Codex account is served while the page is open and
+    # is not stored, as it changes about once a minute. The page names this query
+    # for where the reading comes from.
+    data['queries']['quota_accounts']={'rows':[],'source':{'label':'本机 Magpie 读取的 Codex 账户额度','files':[{'label':'~/.config/magpie/quotas.json'}],'executedAt':status['updated_at'],
+        'metricDefinitions':[{'label':'剩余额度','definition':'100 − Magpie 读到的 used_percent，四舍五入到整数百分比。按账户显示最近一次读取的剩余比例、读取时间和预计重置时间。'}],
+        'caveats':['只读 Magpie 额度结果文件里 Codex 账户的记录，不读它的登录信息；账户地址只保留首尾几个字符。',
+                   '读数不保存在本快照里：页面打开期间每 30 秒向本机服务读取一次。读数取决于 Magpie 何时读取，超过 15 分钟没有新读数会标出；所选时间范围不包含现在，或最新读数已是一天前的，显示日志记录的按套餐额度。',
+                   '不从 Token 用量换算额度。'],
+        'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读 ~/.config/magpie/quotas.json 中 provider 为 codex 的记录：账户、套餐、各窗口已用比例与预计重置时间。'}]}}
     # One identity for every source: the page re-reads all rows when any of them changes.
     index_status=combined_status({name:snapshot['status'] for name,snapshot in provider_snapshots.items()}) if hasattr(registry,'engines') else status
     identity=index_status['generation']
@@ -222,7 +232,7 @@ class LogSync:
 class Server(ThreadingHTTPServer):
     daemon_threads=True
     def __init__(self,address,engine,interval=2):
-        self.engine=engine;self.sync=LogSync(engine,interval)
+        self.engine=engine;self.sync=LogSync(engine,interval);self.magpie=MagpieQuotas()
         super().__init__(address,Handler)
 
 class Handler(SimpleHTTPRequestHandler):
@@ -246,6 +256,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(self.server.sync.status());return
         if path=='/api/v1/snapshot':
             self.send_json(self.server.sync.snapshot());return
+        if path=='/api/v1/quota/accounts':
+            self.send_json({'accounts':self.server.magpie.read()});return
         if path.startswith('/api/'):
             self.send_json({'error':'接口不存在'},404);return
         if path=='/':self.path='/index.html'
