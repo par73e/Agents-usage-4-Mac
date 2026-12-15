@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+from urllib.parse import unquote, urlparse
 from .local import LocalProvider, ParsedFiles, count, generation_of
 from ..quota import deduplicate_quota
 
@@ -119,21 +120,36 @@ def fetch_agy_usage(executable=None, timeout=12):
 DEFAULT_QUOTA_FETCHER=fetch_agy_usage
 
 
+def _workspace_name(raw):
+    """Extract the workspace folder name from a JSON array of file:// URIs."""
+    if not isinstance(raw,str) or not raw.strip():return None
+    try:uris=json.loads(raw)
+    except ValueError:return None
+    if not isinstance(uris,list):return None
+    for uri in uris:
+        if not isinstance(uri,str) or not uri.strip():continue
+        parsed=urlparse(uri.strip())
+        path=unquote(parsed.path if parsed.scheme=='file' else uri.strip()).rstrip('/')
+        name=Path(path).name
+        if name:return name
+    return None
+
+
 class Titles:
     """The names of Anti Gravity's conversations, by the name of their ledger.
 
     Anti Gravity names a conversation's ledger after the SHA-256 of the
-    conversation's id, and keeps the names in a store of its own. Only three
-    columns are read there: the id, the name given to the conversation, and the
-    id of the conversation it was started from. Previews and summaries that the
-    store also holds are not read.
+    conversation's id, and keeps the names in a store of its own. Only four
+    columns are read there: the id, the name given to the conversation, the
+    id of the conversation it was started from, and its workspace URIs. Previews
+    and summaries that the store also holds are not read.
 
     The store is read again when it changes. One that cannot be read, because
     it is absent or busy, leaves the names last read in place.
     """
     def __init__(self,path=None):
         self.path=Path(path or DEFAULT_TITLES).expanduser().resolve()
-        self.signature=None;self.names={};self.readable=False
+        self.signature=None;self.names={};self.workspaces={};self.readable=False
 
     def read(self):
         """``{ledger name: (name, name of the parent's ledger or None)}``."""
@@ -151,14 +167,19 @@ class Titles:
         for mode in ('ro','ro&immutable=1'):
             try:
                 with closing(sqlite3.connect(f'{self.path.as_uri()}?mode={mode}',uri=True,timeout=2)) as store:
-                    rows=store.execute('SELECT conversation_id,title,parent_conversation_id FROM conversation_summaries').fetchall()
+                    try:
+                        rows=store.execute('SELECT conversation_id,title,parent_conversation_id,workspace_uris FROM conversation_summaries').fetchall()
+                    except sqlite3.OperationalError as exc:
+                        if 'no such column' not in str(exc).lower():raise
+                        rows=[(c,t,p,None) for c,t,p in store.execute('SELECT conversation_id,title,parent_conversation_id FROM conversation_summaries').fetchall()]
                 break
             except sqlite3.Error:continue
         if rows is None:return self.names
-        by_id={conversation:(title.strip()[:100] if isinstance(title,str) else '',parent if isinstance(parent,str) else '')
-               for conversation,title,parent in rows if isinstance(conversation,str)}
+        by_id={conversation:(title.strip()[:100] if isinstance(title,str) else '',parent if isinstance(parent,str) else '',_workspace_name(workspace))
+               for conversation,title,parent,workspace in rows if isinstance(conversation,str)}
         digest=lambda text:hashlib.sha256(text.encode()).hexdigest()
-        self.names={digest(conversation):(title,digest(parent) if parent else None) for conversation,(title,parent) in by_id.items()}
+        self.names={digest(conversation):(title,digest(parent) if parent else None) for conversation,(title,parent,_) in by_id.items()}
+        self.workspaces={digest(conversation):workspace for conversation,(_,_,workspace) in by_id.items() if workspace}
         self.signature=signature;self.readable=True
         return self.names
 
@@ -341,6 +362,13 @@ class Provider(LocalProvider):
         self._quota_stats(stats)
         return self._load_quota()
 
+    def _workspace(self,ledger,names,workspaces):
+        """Workspace folder name for one ledger, falling back to its parent conversation."""
+        workspaces=workspaces or {}
+        if workspaces.get(ledger):return workspaces[ledger]
+        _,parent=names.get(ledger,('',None))
+        return workspaces.get(parent) if parent else None
+
     def _name(self,ledger,names):
         """The name of one task: the name given to its conversation, or its parent's
         when it is a sub-agent's. ``None`` when the store has neither."""
@@ -349,6 +377,15 @@ class Provider(LocalProvider):
         parent_name=names.get(parent,('',None))[0] if parent else ''
         if parent_name:return parent_name+' · 子代理','子代理'
         return None
+
+    def _task_meta(self,ledger,fallback_id,names,workspaces,stats):
+        named=self._name(ledger,names)
+        if named:title,kind=named
+        else:title,kind=f'任务 {fallback_id[-8:]}',self.session_kind;stats['untitled_tasks']+=1
+        meta={'title':title,'kind':kind}
+        project=self._workspace(ledger,names,workspaces)
+        if project:meta['project']=project
+        return meta
 
     def scan(self):
         rows=[];stats=Counter()
@@ -361,10 +398,8 @@ class Provider(LocalProvider):
             # One record file is one task. Its name comes from Anti Gravity's own
             # list of conversations; a task missing there is told apart by its
             # identifier and time span.
-            named=self._name(path.stem,names)
-            if named:title,kind=named
-            else:title,kind=f'任务 {path.stem[-8:]}',self.session_kind;stats['untitled_tasks']+=1
-            rows.extend({**row,'title':title,'kind':kind} for row in result['rows'])
+            extra=self._task_meta(path.stem,path.stem,names,self.titles.workspaces,stats)
+            rows.extend({**row,**extra} for row in result['rows'])
             stats['partial_records']+=result['partial']
         self.files.prune(paths)
         if paths and not self.titles.readable:stats['titles_unavailable']=1
@@ -379,10 +414,9 @@ class Provider(LocalProvider):
                 for row in (result or {}).get('rows',[]):merged[row['response_id']]=row
                 partial.update((result or {}).get('partial',()))
             if not merged:continue
-            named=self._name(hashlib.sha256(folder.name.encode()).hexdigest(),cli_names)
-            if named:title,kind=named
-            else:title,kind=f'任务 {folder.name[-8:]}',self.session_kind;stats['untitled_tasks']+=1
-            rows.extend({**row,'title':title,'kind':kind} for row in merged.values())
+            ledger=hashlib.sha256(folder.name.encode()).hexdigest()
+            extra=self._task_meta(ledger,folder.name,cli_names,self.cli_titles.workspaces,stats)
+            rows.extend({**row,**extra} for row in merged.values())
             stats['partial_records']+=len(partial);stats['cli_tasks']+=1;stats['cli_records']+=len(merged)
         self.cli_files.prune(path for _,files in conversations for path in files)
         if conversations and not self.cli_titles.readable:stats['titles_unavailable']=1

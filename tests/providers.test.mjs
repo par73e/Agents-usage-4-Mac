@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PROVIDERS, providerByKey, isProvider, parseStored, validSelection, recordsEffort, initialView, providerIndexes, hasNoRecords, withLiveQuotaDiagnostics, quotaAvailable, compactionAvailable,
-  coverageNotes, spanLabel, sessionMeta, searchableText, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText } from '../web/src/content/dashboard/providers.js';
+  coverageNotes, spanLabel, sessionMeta, pickerMeta, searchableText, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText } from '../web/src/content/dashboard/providers.js';
 import { rangeError } from '../web/src/content/dashboard/date-range.js';
 
 const codex = providerByKey.codex, claude = providerByKey.claude, antigravity = providerByKey.antigravity;
@@ -151,6 +151,16 @@ test('session rows say what, where, when, and which one', () => {
   // Intervals known only from old cumulative history carry no response times.
   assert.deepEqual(sessionMeta({ id:'01a1f249-b84c-7cc0-b6f6-4d48a135ab56', title:'aero6', kind:'会话' }), ['会话', 'a135ab56']);
   assert.deepEqual(sessionMeta({}), []);
+});
+
+test('picker rows keep only workspace and time span under the title', () => {
+  const zone = 'Asia/Shanghai';
+  assert.deepEqual(pickerMeta({ id:'5f152d45-8842-4d6b-9420-740053a8a18e', title:'交接文档', kind:'会话', project:'Codex-usage', first:'2026-11-25T10:09:38Z', latest:'2026-11-25T10:59:44Z' }, zone),
+    ['Codex-usage', '11/25 18:09 – 18:59']);
+  assert.deepEqual(pickerMeta({ id:'acct-01b09199', title:'任务 01b09199', kind:'任务', first:'2026-11-23T13:39:27Z', latest:'2026-11-25T10:20:44Z' }, zone),
+    ['11/23 21:39 – 11/25 18:20']);
+  assert.deepEqual(pickerMeta({ id:'01a1f249-b84c-7cc0-b6f6-4d48a135ab56', title:'aero6', kind:'会话', project:'AERO' }), ['AERO']);
+  assert.deepEqual(pickerMeta({}), []);
 });
 
 test('search reads the title, the project, the id and the time line the list shows', () => {

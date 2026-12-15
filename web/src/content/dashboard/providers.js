@@ -159,6 +159,12 @@ export function sessionMeta(option, timezone = "Asia/Shanghai") {
   return parts;
 }
 
+// Metadata line inside the session picker dropdown: workspace and time span
+// only, paired with the title above it (name + workspace + time span).
+export function pickerMeta(option, timezone = "Asia/Shanghai") {
+  return [option.project, spanLabel(option.first, option.latest, timezone)].filter(Boolean);
+}
+
 // Everything the list shows for one option, as one lower-cased line. Search
 // matches this, so a date such as "11/24" finds what was active that day.
 export function searchableText(option, timezone = "Asia/Shanghai") {

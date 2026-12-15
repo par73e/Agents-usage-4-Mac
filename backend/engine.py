@@ -69,6 +69,7 @@ def query_usage(engine, body):
             if amount<=0:continue
             item=options.setdefault(r['thread_id'],{'id':r['thread_id'],'title':r['title'],'kind':r['kind'],'tokens':0,'responses':0})
             item['tokens']+=amount;item['estimated_tokens']=item.get('estimated_tokens',0)+amount
+            if r.get('project'):item['project']=r['project']
         selected=set(options) if mode=='all' else supplied&set(options)
         scoped=[r for r in scoped if r['thread_id'] in selected]
         legacy=[r for r in legacy if r['thread_id'] in selected and allocated(r,start_ms,end_ms)>0]
@@ -327,10 +328,19 @@ class Engine:
                 try:
                     with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=2)) as c:
                         c.execute('PRAGMA query_only=ON')
-                        for rid,title,source in c.execute('SELECT id,title,source FROM threads'):
+                        try:
+                            thread_rows=c.execute('SELECT id,title,source,cwd FROM threads').fetchall()
+                        except sqlite3.OperationalError as exc:
+                            if 'no such column' not in str(exc).lower():raise
+                            thread_rows=[(rid,title,source,None) for rid,title,source in c.execute('SELECT id,title,source FROM threads').fetchall()]
+                        for rid,title,source,cwd in thread_rows:
                             if not isinstance(rid,str):continue
-                            titles[rid]={'title':title if isinstance(title,str) and title else rid[-8:],
-                                         'kind':'子会话 / 审核' if isinstance(source,str) and 'subagent' in source else '会话'}
+                            clean_cwd=cwd.strip() if isinstance(cwd,str) else ''
+                            project=Path(clean_cwd).name if clean_cwd and Path(clean_cwd).name else None
+                            entry={'title':title if isinstance(title,str) and title else rid[-8:],
+                                   'kind':'子会话 / 审核' if isinstance(source,str) and 'subagent' in source else '会话'}
+                            if project:entry['project']=project
+                            titles[rid]=entry
                 except sqlite3.Error:stats['title_index_unavailable']+=1
             # The app's local name index holds friendly names; SQLite may retain the original prompt.
             names=self.root/'session_index.jsonl'
@@ -354,6 +364,7 @@ class Engine:
             for row in [*rows,*legacy_rows]:
                 meta=titles.get(row['thread_id'],{'title':'会话 '+row['thread_id'][-8:],'kind':'会话'})
                 row['title']=meta['title'];row['kind']=meta['kind']
+                if meta.get('project'):row['project']=meta['project']
             generation='v-'+hashlib.sha256(json.dumps([rows,quota_rows,legacy_rows],sort_keys=True).encode()).hexdigest()[:16]
             status={'generation':generation,'updated_at':datetime.now(UTC).isoformat(),'record_count':len(rows),'file_count':len(paths),'first':rows[0]['timestamp'] if rows else None,'latest':rows[-1]['timestamp'] if rows else None,'conflicting_responses':len(conflicts),'unknown_model':sum(r['model']=='unknown' for r in rows),'unknown_effort':sum(r['effort']=='unknown' for r in rows),'index_coverage':index_coverage(self.root),'scan':dict(stats),'scan_seconds':round(time.monotonic()-began,3)}
             # Identity the page reads to label this source and decide which controls apply.

@@ -312,6 +312,52 @@ class AntigravityTest(unittest.TestCase):
         self.assertFalse(provider.status['quota_refreshing'])
         self.assertEqual(provider.status['scan']['quota_fetch_error'],'storage interrupted')
 
+    def test_workspace_extraction_and_parent_inheritance(self):
+        from contextlib import closing
+        self.assertEqual(antigravity._workspace_name('["file:///Users/louis/Suep/Project/%E9%B9%88%E9%B9%95%E6%B5%8B%E8%AF%95"]'),'鹈鹕测试')
+        for bad in (None,'','not-json','{}','[]','["file:///"]'):
+            self.assertIsNone(antigravity._workspace_name(bad))
+        # Old 3-column table without workspace_uris stays compatible.
+        old_db=self.root/'old_titles.db'
+        with closing(sqlite3.connect(old_db)) as store, store:
+            store.execute('CREATE TABLE conversation_summaries (conversation_id, title, parent_conversation_id)')
+            store.execute("INSERT INTO conversation_summaries VALUES ('old','Old title',NULL)")
+        old_titles=antigravity.Titles(old_db)
+        self.assertEqual(old_titles.read(),{hashlib.sha256(b'old').hexdigest():('Old title',None)})
+        self.assertEqual(old_titles.workspaces,{})
+        # IDE + CLI with workspace_uris, including titled & untitled sub-agents inheriting parent workspace.
+        ide_db=self.root/'ide_titles.db'
+        with closing(sqlite3.connect(ide_db)) as store, store:
+            store.execute('CREATE TABLE conversation_summaries (conversation_id, title, parent_conversation_id, workspace_uris)')
+            store.executemany('INSERT INTO conversation_summaries VALUES (?,?,?,?)',[
+                ('p-titled','Parent',None,'["file:///Users/louis/Project/AERO"]'),
+                ('c-titled-parent','','p-titled',None),
+                ('p-untitled','',None,'["file:///Users/louis/Project/%E9%B9%88%E9%B9%95%E6%B5%8B%E8%AF%95"]'),
+                ('c-untitled-parent','','p-untitled',None),
+            ])
+        for cid in ('p-titled','c-titled-parent','c-untitled-parent'):
+            ledger=hashlib.sha256(cid.encode()).hexdigest()
+            self.write(f'ledger/acct/{ledger}.json',{'account':'acct','records':[entry('r1',1795000000000)]})
+        cli_root=self.root/'cli'
+        cli_db=cli_root/'conversation_summaries.db'
+        cli_root.mkdir(parents=True,exist_ok=True)
+        with closing(sqlite3.connect(cli_db)) as store, store:
+            store.execute('CREATE TABLE conversation_summaries (conversation_id, title, parent_conversation_id, workspace_uris)')
+            store.execute("INSERT INTO conversation_summaries VALUES ('cli-1','CLI Task',NULL,'[\"file:///Users/louis/Project/CLI-WS\"]')")
+        tpath=cli_root/'brain/cli-1/.system_generated/logs/transcript.jsonl'
+        tpath.parent.mkdir(parents=True,exist_ok=True)
+        tpath.write_text(reply(1,'2026-11-20T01:00:00Z')+'\n')
+        provider=antigravity.Provider(self.root/'ledger',titles=ide_db,cli=cli_root,quota_fetcher=None)
+        provider.refresh()
+        by_thread={r['thread_id']:r for r in provider.rows}
+        p_id='acct-'+hashlib.sha256(b'p-titled').hexdigest()
+        ct_id='acct-'+hashlib.sha256(b'c-titled-parent').hexdigest()
+        cu_id='acct-'+hashlib.sha256(b'c-untitled-parent').hexdigest()
+        self.assertEqual(by_thread[p_id].get('project'),'AERO')
+        self.assertEqual((by_thread[ct_id]['title'],by_thread[ct_id].get('project')),('Parent · 子代理','AERO'))
+        self.assertEqual(by_thread[cu_id].get('project'),'鹈鹕测试')
+        self.assertEqual((by_thread['cli-cli-1']['title'],by_thread['cli-cli-1'].get('project')),('CLI Task','CLI-WS'))
+
     def test_label_splits_only_into_a_known_effort(self):
         self.assertEqual(antigravity.split_label('Gemini 4 Hydrogen (XHigh)'),('Gemini 4 Hydrogen','xhigh'))
         self.assertEqual(antigravity.split_label('Orchestrator (Argon)'),('Orchestrator (Argon)','unknown'))

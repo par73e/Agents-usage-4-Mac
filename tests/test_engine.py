@@ -166,4 +166,36 @@ class EngineTest(unittest.TestCase):
     def test_none_not_unknown(self):
         self.write([context(effort='none'),usage(),usage('missing',turn='no-context')]);self.engine.refresh();efforts={k for m in self.query()['models'] for k in m['efforts']};self.assertEqual(efforts,{'none','unknown'})
 
+    def test_thread_cwd_extracts_project_and_handles_edge_cases(self):
+        import sqlite3
+        from contextlib import closing
+        db=self.engine.root/'state_5.sqlite'
+        with closing(sqlite3.connect(db)) as c, c:
+            c.execute('CREATE TABLE threads (id TEXT, title TEXT, source TEXT, cwd TEXT)')
+            c.executemany('INSERT INTO threads VALUES (?,?,?,?)',[
+                ('t-ws','Original','cli','/Users/louis/Project/Codex-usage  '),
+                ('t-legacy','Legacy','cli','/Users/louis/Project/LegacyWS'),
+                ('t-empty','Empty','cli','   '),
+                ('t-root','Root','cli','/'),
+            ])
+        (self.engine.root/'session_index.jsonl').write_text(json.dumps({'id':'t-ws','thread_name':'Friendly Name'})+'\n')
+        self.write([context(),usage('r1',thread='t-ws'),usage('r2',thread='t-empty'),usage('r3',thread='t-root')])
+        self.write([
+            {'type':'session_meta','timestamp':'2026-10-25T10:00:00Z','payload':{'id':'t-legacy','timestamp':'2026-10-25T10:00:00Z'}},
+            {'type':'event_msg','timestamp':'2026-10-25T11:00:00Z','payload':{'type':'token_count','info':{'total_token_usage':{'input_tokens':50,'cached_input_tokens':0,'output_tokens':50,'reasoning_output_tokens':0,'total_tokens':100}}}},
+        ],'legacy.jsonl')
+        self.engine.refresh()
+        opts={o['id']:o for o in self.query()['options']}
+        self.assertEqual((opts['t-ws']['title'],opts['t-ws'].get('project')),('Friendly Name','Codex-usage'))
+        self.assertEqual(opts['t-legacy'].get('project'),'LegacyWS')
+        self.assertNotIn('project',opts['t-empty'])
+        self.assertNotIn('project',opts['t-root'])
+        # Old threads table without cwd column stays compatible.
+        db.unlink()
+        with closing(sqlite3.connect(db)) as c, c:
+            c.execute('CREATE TABLE threads (id TEXT, title TEXT, source TEXT)')
+            c.execute("INSERT INTO threads VALUES ('t-ws','Old','cli')")
+        self.engine.refresh()
+        self.assertNotIn('project',{o['id']:o for o in self.query()['options']}['t-ws'])
+
 if __name__=='__main__':unittest.main()

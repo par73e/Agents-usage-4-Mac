@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { searchableText, sessionMeta } from "./providers.js";
+import { pickerMeta, searchableText } from "./providers.js";
 import { exact, short } from "./format.js";
 
 // Multi-select over the sessions, or tasks, that have usage in the applied range.
@@ -80,14 +80,17 @@ export function SessionPicker({ options, selection, onChange, disabled, noun = "
         <span>{ids.size} / {options.length}</span>
       </div>
       <div className="usage-session-list">
-        {shown.length ? shown.map(option => <div className="usage-session-row-wrap" key={option.id}>
-          <label className="usage-session-row">
-            <input type="checkbox" disabled={disabled} checked={ids.has(option.id)} onChange={() => toggle(option.id)} />
-            <span className="usage-session-name"><strong title={option.title}>{option.title}</strong><small>{sessionMeta(option, timezone).join(" · ")}</small></span>
-            <span className="usage-session-tokens" title={exact(option.tokens)}>{short(option.tokens)}<small>tokens{option.estimated_tokens ? " · 含区间估算" : ""}</small></span>
-          </label>
-          <button type="button" className="usage-session-only" disabled={disabled} title={`仅查看这个${noun}`} onClick={() => { onChange({ mode: "explicit", ids: [option.id] }); close(); }}>只看</button>
-        </div>) : <p className="usage-picker-empty">{options.length ? `没有符合搜索的${noun}` : "当前时间内没有用量记录"}</p>}
+        {shown.length ? shown.map(option => {
+          const meta = pickerMeta(option, timezone).join(" · ");
+          return <div className="usage-session-row-wrap" key={option.id}>
+            <label className="usage-session-row">
+              <input type="checkbox" disabled={disabled} checked={ids.has(option.id)} onChange={() => toggle(option.id)} />
+              <span className="usage-session-name"><strong title={option.title}>{option.title}</strong>{meta && <small>{meta}</small>}</span>
+              <span className="usage-session-tokens" title={exact(option.tokens)}>{short(option.tokens)}<small>tokens{option.estimated_tokens ? " · 含区间估算" : ""}</small></span>
+            </label>
+            <button type="button" className="usage-session-only" disabled={disabled} title={`仅查看这个${noun}`} onClick={() => { onChange({ mode: "explicit", ids: [option.id] }); close(); }}>只看</button>
+          </div>;
+        }) : <p className="usage-picker-empty">{options.length ? `没有符合搜索的${noun}` : "当前时间内没有用量记录"}</p>}
       </div>
       <div className="usage-picker-footer"><button type="button" className="usage-picker-done" onClick={close}>完成</button></div>
     </div>}
