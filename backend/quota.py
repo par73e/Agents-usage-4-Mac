@@ -73,28 +73,35 @@ def deduplicate_quota(rows):
     return sorted(clean, key=lambda r: (r['timestamp_ms'], r['window_key'], r['snapshot_id'])), len(conflicts)
 
 
+def window_history(history, start_ms, end_ms):
+    """One window's records, oldest first, through a range of time: those inside
+    it, the last one before it and the recoveries seen in it."""
+    points = [r for r in history if start_ms <= r['timestamp_ms'] < end_ms]
+    before = next((r for r in reversed(history) if r['timestamp_ms'] < start_ms), None)
+    events = []
+    previous = before
+    for point in points:
+        gain = previous['used_percent'] - point['used_percent'] if previous else 0
+        if previous and (gain >= 10 or gain >= 5 and point['used_percent'] == 0):
+            events.append({'id': previous['snapshot_id'] + '-' + point['snapshot_id'],
+                           'kind': 'full_recovery' if point['used_percent'] == 0 else 'recovery',
+                           'lower_timestamp': previous['timestamp'], 'upper_timestamp': point['timestamp'],
+                           'lower_ms': previous['timestamp_ms'], 'upper_ms': point['timestamp_ms'],
+                           'remaining_before': previous['remaining_percent'], 'remaining_after': point['remaining_percent'],
+                           'scheduled_reset_changed': previous['resets_at'] != point['resets_at']})
+        previous = point
+    return points, before, events
+
+
 def query_quota(rows, start_ms, end_ms):
     groups = {}
     for row in rows:
         groups.setdefault(row['window_key'], []).append(row)
     windows = []
     for key, history in groups.items():
-        points = [r for r in history if start_ms <= r['timestamp_ms'] < end_ms]
-        before = next((r for r in reversed(history) if r['timestamp_ms'] < start_ms), None)
+        points, before, events = window_history(history, start_ms, end_ms)
         if not points and before is None:
             continue
-        events = []
-        previous = before
-        for point in points:
-            gain = previous['used_percent'] - point['used_percent'] if previous else 0
-            if previous and (gain >= 10 or gain >= 5 and point['used_percent'] == 0):
-                events.append({'id': previous['snapshot_id'] + '-' + point['snapshot_id'],
-                               'kind': 'full_recovery' if point['used_percent'] == 0 else 'recovery',
-                               'lower_timestamp': previous['timestamp'], 'upper_timestamp': point['timestamp'],
-                               'lower_ms': previous['timestamp_ms'], 'upper_ms': point['timestamp_ms'],
-                               'remaining_before': previous['remaining_percent'], 'remaining_after': point['remaining_percent'],
-                               'scheduled_reset_changed': previous['resets_at'] != point['resets_at']})
-            previous = point
         example = points[-1] if points else before
         # The plan is whatever the log states. The latest record that states it
         # names the window; a window whose records never did stays unnamed.

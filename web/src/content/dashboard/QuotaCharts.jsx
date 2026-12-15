@@ -4,6 +4,7 @@ import { timeTicks } from "./time-ticks.js";
 import { QUOTA_LEFT, QUOTA_RIGHT, accountSummary, nextResetTickMs, planLabel, quotaAccounts, quotaCheckAt, quotaChartOrder, quotaEventBand, quotaMarks, quotaLatest, quotaPosition, quotaResetState, quotaTone, quotaView, readingAge, retainQuotaRows, windowLabel } from "./quota-view.js";
 import { daysAgo } from "./format.js";
 import { zoneMinute } from "./range-compare.js";
+import { useAccountHistory } from "./use-live-usage.js";
 import "./quota.css";
 
 const TOP = 18, PLOT = 190, HEIGHT = 242, DAY = 86400000;
@@ -36,7 +37,9 @@ function useStableQuotaRows(rows, key) {
 }
 
 function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackground, onGapBackgroundChange, fullRange, onShowRecorded, onResetZoom, provider }) {
-  const queryId = provider?.quotaQuery || "quota";
+  // A chart of Magpie's history is of one account and is named by it; one of the logs is of a plan.
+  const account = window.label || "";
+  const queryId = account ? "quota_accounts" : provider?.quotaQuery || "quota";
   const isAg = provider?.key === "antigravity";
   const scopeNoun = provider?.noun || "会话";
   const ref = useRef(null), [width, setWidth] = useState(600);
@@ -76,13 +79,11 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
   const staleDays = points.length && view.end > Date.now() - DAY ? daysAgo(points.at(-1).timestamp_ms) : 0;
   // Whether the selected range holds a record at all: then an empty chart is only a narrowed one.
   const inRange = fullRange && points.some(point => point.timestamp_ms >= fullRange.start_ms && point.timestamp_ms < fullRange.end_ms);
-  const windowTitle = `${planLabel(window.plan_type)} · ${windowLabel(window.window_minutes)}`;
+  const windowTitle = `${planLabel(window.plan_type)}${account ? ` ${account}` : ""} · ${windowLabel(window.window_minutes)}`;
   const heading = <div className="usage-quota-latest" data-tone={latest ? quotaTone(latest.remaining_percent) : undefined} data-reviewed-rows><strong>{latest ? `${latest.remaining_percent}%` : "—"}</strong><span>{latest ? "最近一次观测" : "所选范围内没有记录"}</span>
     {staleDays >= 1 && <span className="usage-stale-chip">已 {staleDays} 天没有新记录</span>}</div>;
   const scopeFilters = [{ label: "时间范围", value: `${dateLabel(view.start, result.timezone)} 至 ${dateLabel(view.end, result.timezone)}` }, { label: "时区", value: result.timezone }, { label: "范围", value: `按账户统计 · 不按${scopeNoun}筛选` }];
-  const description = isAg
-    ? "每个点是同步时通过本机 agy usage --json 采样并保存的账户额度，点之间不连线。可开启缺失记录背景，标出超过 15 分钟没有快照的时段。回升阴影标记两次观测之间的可能发生区间，不代表服务端实际重置时间或原因。"
-    : "每个点是日志报告的账户额度，点之间不连线。可开启缺失记录背景，标出超过 15 分钟没有快照的时段。回升阴影标记两次观测之间的可能发生区间，不代表服务端实际重置时间或原因。";
+  const description = `每个点是${account ? "本机 Magpie 读到的这个账户的额度" : isAg ? "同步时通过本机 agy usage --json 采样并保存的账户额度" : "日志报告的账户额度"}，点之间不连线。可开启缺失记录背景，标出超过 15 分钟没有快照的时段。回升阴影标记两次观测之间的可能发生区间，不代表服务端实际重置时间或原因。`;
   if (!view.points.length) return <DataComponent id={id} queryId={queryId} kind="custom" title={`账户剩余额度 · ${windowTitle}`} description={description}
     variant="card" className="usage-quota-card usage-quota-card-quiet" displayRows={[]} sourceRows={evidence} scopeFilters={scopeFilters} headerControls={heading}>
     <div className="usage-quota-quiet">
@@ -96,13 +97,15 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
   return <DataComponent id={id} queryId={queryId} kind="custom" title={`账户剩余额度 · ${windowTitle}`} description={description}
     variant="card" className="usage-quota-card" displayRows={view.points} sourceRows={evidence} scopeFilters={scopeFilters} headerControls={heading}>
     <div className="usage-quota-meta" data-reviewed-rows><span>{dateLabel(view.start, result.timezone)} ～ {dateLabel(view.end, result.timezone)}</span>
-      <InfoTooltip label="来源说明"><p>{isAg
+      <InfoTooltip label="来源说明"><p>{account
+        ? "来自本机 Magpie 读到的账户额度及其读取历史，不读它的登录信息。按账户统计，不随会话筛选。"
+        : isAg
         ? `来自本机 agy usage --json（额度桶 ${window.limit_id}），不含 AI Credits 余额数值。`
         : `日志项 ${window.limit_id} / ${window.slot}。按账户统计，不随${scopeNoun}筛选。`}</p></InfoTooltip></div>
     <div className="usage-quota-toolbar">
       <div className="usage-quota-legend"><span><i />额度快照</span>{showGapBackground && <span><i className="usage-quota-gap-key" />缺少记录</span>}<span><i className="usage-quota-event-key" />额度回升的区间</span></div>
       <div className="usage-quota-tools"><Switch label="显示缺失记录背景" checked={showGapBackground} onChange={onGapBackgroundChange} size="compact" />
-        <InfoTooltip label="怎么读这张图"><p>每个点代表一次额度快照，{showGapBackground ? "灰色空档没有记录" : "缺少记录的时段未着色"}；不推算中间百分比。回升区间的标记已加宽，宽度不代表实际时长；日志不含可靠账户身份，切换账户也可能造成变化。</p></InfoTooltip></div>
+        <InfoTooltip label="怎么读这张图"><p>每个点代表一次额度快照，{showGapBackground ? "灰色空档没有记录" : "缺少记录的时段未着色"}；不推算中间百分比。回升区间的标记已加宽，宽度不代表实际时长；{account ? "读数取决于 Magpie 何时读取。" : "日志不含可靠账户身份，切换账户也可能造成变化。"}</p></InfoTooltip></div>
     </div>
     <div className="usage-chart-plot"><div className="usage-quota-plot" ref={ref} style={{ height: HEIGHT }} data-chart-interaction-root data-reviewed-rows>
       <svg width="100%" height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label={`${windowLabel(window.window_minutes)}账户剩余额度，0 至 100%，${view.points.length} 条观测`}>
@@ -201,7 +204,7 @@ function QuotaAccounts({ result, windows, accounts, accountError, sourceRows, pr
     : [];
   const scopeFilters = [{ label: "时间范围", value: `${dateLabel(result.start, zone)} 至 ${dateLabel(result.end, zone)}` }, { label: "时区", value: zone }, { label: "范围", value: `按${subject}统计 · 不按${scopeNoun}筛选` }];
   const description = byAccount
-    ? "每个数字是本机 Magpie 最近一次读到的账户余额：按账户显示剩余比例、读取时间，以及当时预计的重置时间，不随所选时间范围变化。读数取决于 Magpie 何时读取，超过 15 分钟没有新读数会标出；日志不写明账号，下方的额度变化明细仍按套餐统计。不从 Token 用量换算百分比。"
+    ? "每个数字是本机 Magpie 最近一次读到的账户余额：按账户显示剩余比例、读取时间，以及当时预计的重置时间，不随所选时间范围变化。读数取决于 Magpie 何时读取，超过 15 分钟没有新读数会标出。下方的额度变化明细同样按账户绘制，取自 Magpie 保存的读取历史。不从 Token 用量换算百分比。"
     : isAg
     ? "每个数字是通过本机 agy usage --json 在启动、手动同步或到达预计重置时间自动核验时保存的实时账户额度：按模型组显示最近一次采样的剩余比例、采样时间，以及当时预计的重置时间；不含付费 AI Credits 数值余额，也不从 Token 用量换算百分比。"
     : "每个数字是日志报告的一次账户额度观测：所选范围内最近一次观测的剩余比例、观测时间，以及当时预计的重置时间。超过预计重置时间后会标示“预计已重置”，实际恢复比例将在下次新会话写入日志后更新。日志只写明套餐、不写明账号，同一套餐的多个账号合在一行；没有记录的时长不推算，也不从 Token 用量换算百分比。";
@@ -239,7 +242,7 @@ function QuotaAccounts({ result, windows, accounts, accountError, sourceRows, pr
       <span>{resetReadyLabels.join("、")} {isAg && quotaRefreshing ? "已到重置时间，正在核验…" : "已到预计重置时间"}</span>
     </p>}
     {fetchError && <p className="usage-quota-fetch-note" role="status">额度拉取失败（{fetchError}），显示上次快照。</p>}
-    {accountError && <p className="usage-quota-fetch-note" role="status">未能读取 Magpie 的账户额度（{accountError}）。</p>}
+    {accountError && <p className="usage-quota-fetch-note" role="status">未能读取 Magpie 的账户额度（{accountError}）{accounts ? "，显示上次读到的。" : "。"}</p>}
   </DataComponent>;
 }
 
@@ -247,25 +250,35 @@ export function QuotaCharts({ result, zoom, sourceRows, fullRange, onShowRecorde
   const windows = result.quota?.windows || [];
   const isAg = provider?.key === "antigravity";
   const fetchError = index?.scan?.quota_fetch_error || "";
-  // Magpie's reading names each Codex account, which the logs do not.
+  // Magpie's reading names each Codex account, which the logs do not: the summary, and the charts below it, are then by account.
   const accounts = accountSummary(accountQuotas?.accounts, Date.parse(result.end), Date.now());
+  const byAccount = Boolean(accounts);
   const [showGapBackground, setShowGapBackground] = useState(() => {
     try { return localStorage.getItem("codex-usage:quota-gap-background") === "true"; } catch { return false; }
   });
   useEffect(() => { try { localStorage.setItem("codex-usage:quota-gap-background", String(showGapBackground)); } catch {} }, [showGapBackground]);
   // The charts are folded under the summary and are put on the page only while opened.
   const [open, setOpen] = useState(false);
-  // The charts follow the summary's order.
-  const charts = useMemo(() => quotaChartOrder(windows), [windows]);
+  // While opened, each account's charts are read for the selected range, and read again while the page is on screen.
+  const history = useAccountHistory(byAccount && open, fullRange?.start_ms, fullRange?.end_ms);
+  // The charts follow the summary's order: by account where Magpie names them, else by plan as the logs do.
+  const charts = useMemo(() => byAccount ? history.charts || [] : quotaChartOrder(windows), [byAccount, history.charts, windows]);
+  const windowCount = byAccount ? accounts.reduce((total, group) => total + group.windows.length, 0) : charts.length;
   if (!windows.length && !accounts) return <section className="usage-rank-card" aria-label="账户剩余额度"><div className="usage-rank-head"><h2>账户剩余额度</h2></div><p className="usage-rank-empty">{isAg
     ? (fetchError ? `暂未拉取到 Anti Gravity 账户额度（${fetchError}）。确认本机 agy 已登录且网络可用后点击“立即同步”重试；不会从 Token 用量换算百分比。`
       : "这个时间范围内还没有已保存的 Anti Gravity 额度快照。点击“立即同步”通过本机 agy usage 拉取后会自动显示；不会从 Token 用量换算百分比。")
     : "这个时间范围内没有可用的额度快照。日志中出现额度记录后会自动显示；不会从 Token 用量换算百分比。"}</p></section>;
+  // What the opened details say: why no chart of Magpie's history can be drawn yet, or beside the charts that a failed later read left standing.
+  const missing = !byAccount ? "" : !history.charts ? history.error || "正在读取 Magpie 的额度历史…"
+    : charts.length ? history.error && `未能读取 Magpie 的额度历史（${history.error}），显示上次读到的。` || ""
+    : history.error || "所选时间范围内没有 Magpie 读到的额度记录。";
   return <section className="usage-quota-section" aria-label="账户额度变化">
     <QuotaAccounts result={result} windows={windows} accounts={accounts} accountError={accountQuotas?.error} sourceRows={sourceRows} provider={provider} fetchError={fetchError} quotaRefreshing={quotaRefreshing} onRefreshQuota={onRefreshQuota} />
-    {windows.length > 0 && <details className="usage-quota-details" onToggle={event => setOpen(event.currentTarget.open)}><summary>查看额度变化明细 · {windows.length} 个窗口</summary>
-      {open && <div className="usage-quota-detail-list">{charts.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={result.quota.gap_threshold_ms}
-        showGapBackground={showGapBackground} onGapBackgroundChange={setShowGapBackground} fullRange={fullRange} onShowRecorded={onShowRecorded} onResetZoom={onResetZoom} provider={provider} />)}</div>}
+    {/* The details is open exactly while ``open`` says, also after a range without it took it off the page. */}
+    {(byAccount || windows.length > 0) && <details className="usage-quota-details" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>查看额度变化明细 · {windowCount} 个窗口</summary>
+      {open && <>{missing && <p className={history.error ? "usage-quota-fetch-note" : "usage-quota-quiet"} role="status">{missing}</p>}
+        {charts.length > 0 && <div className="usage-quota-detail-list">{charts.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={result.quota.gap_threshold_ms}
+          showGapBackground={showGapBackground} onGapBackgroundChange={setShowGapBackground} fullRange={fullRange} onShowRecorded={onShowRecorded} onResetZoom={onResetZoom} provider={provider} />)}</div>}</>}
     </details>}
   </section>;
 }

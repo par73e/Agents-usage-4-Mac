@@ -8,7 +8,7 @@ import re
 import subprocess
 import threading
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from .engine import QueryError
 from .magpie_quotas import MagpieQuotas
 from .registry import PROVIDER_LABELS, ProviderRegistry, RefreshFailed, combined_status
@@ -41,6 +41,15 @@ def find_dashboard_builder(cache=PLUGIN_CACHE):
 
 BUCKETING='将所选时区的起止分钟转为 UTC，按 [start,end) 筛选，并按所选时区的自然小时、6小时、12小时或日历日分桶。'
 
+
+def requested_range(query):
+    """``start_ms`` and ``end_ms`` of a query string, as the range of a request
+    for a history. Anything else is no range."""
+    fields=parse_qs(query)
+    try:start_ms,end_ms=(int(fields[name][0]) for name in ('start_ms','end_ms'))
+    except (KeyError,IndexError):raise ValueError('时间范围无效') from None
+    if start_ms>=end_ms:raise ValueError('时间范围无效')
+    return start_ms,end_ms
 
 def local_source(key,status):
     """Provenance of a non-Codex local source, shown by the page's source inspector."""
@@ -127,13 +136,16 @@ def export_snapshot(registry, write=False):
                     'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读调用本机 agy usage --json，仅保存模型组、窗口、剩余百分比、预计重置时间与采样时刻到 var/usage.sqlite，不保存认证信息。'}]}}
     # Magpie's reading of each Codex account is served while the page is open and
     # is not stored, as it changes about once a minute. The page names this query
-    # for where the reading comes from.
-    data['queries']['quota_accounts']={'rows':[],'source':{'label':'本机 Magpie 读取的 Codex 账户额度','files':[{'label':'~/.config/magpie/quotas.json'}],'executedAt':status['updated_at'],
-        'metricDefinitions':[{'label':'剩余额度','definition':'100 − Magpie 读到的 used_percent，四舍五入到整数百分比。按账户显示最近一次读取的剩余比例、读取时间和预计重置时间。'}],
-        'caveats':['只读 Magpie 额度结果文件里 Codex 账户的记录，不读它的登录信息；账户地址只保留首尾几个字符。',
+    # for where the reading and its history come from.
+    data['queries']['quota_accounts']={'rows':[],'source':{'label':'本机 Magpie 读取的 Codex 账户额度','files':[{'label':'~/.config/magpie/quotas.json'},{'label':'~/.config/magpie/quota-history.json'}],'executedAt':status['updated_at'],
+        'metricDefinitions':[{'label':'剩余额度','definition':'100 − Magpie 读到的 used_percent，四舍五入到整数百分比。按账户显示最近一次读取的剩余比例、读取时间和预计重置时间。'},
+                             {'label':'额度变化','definition':'所选时间范围内，Magpie 每次读到的一个账户一个窗口的剩余比例，取自它的读取历史，按账户分别画图。没有读数的时段不推算。'},
+                             {'label':'额度恢复','definition':'相邻两次读数已用比例下降至少 10 个百分点，或下降至少 5 个百分点并读到已用 0%；标记观测区间，不声称重置原因。'}],
+        'caveats':['只读 Magpie 的额度结果文件和读取历史里 Codex 账户的记录，不读它的登录信息；账户地址只保留首尾几个字符。',
                    '读数不保存在本快照里：页面打开期间每 30 秒向本机服务读取一次。读数取决于 Magpie 何时读取，超过 15 分钟没有新读数会标出；所选时间范围不包含现在，或最新读数已是一天前的，显示日志记录的按套餐额度。',
+                   '明细图展开后按所选时间范围读取 Magpie 的读取历史；范围内没有读数、之前也没有读过的账户窗口不画图。',
                    '不从 Token 用量换算额度。'],
-        'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读 ~/.config/magpie/quotas.json 中 provider 为 codex 的记录：账户、套餐、各窗口已用比例与预计重置时间。'}]}}
+        'evidenceFlow':[{'kind':'source','title':'读取来源','detail':'只读 ~/.config/magpie/quotas.json 中 provider 为 codex 的记录：账户、套餐、各窗口已用比例与预计重置时间；明细图另读 ~/.config/magpie/quota-history.json 里同一账户的读取历史。'}]}}
     # One identity for every source: the page re-reads all rows when any of them changes.
     index_status=combined_status({name:snapshot['status'] for name,snapshot in provider_snapshots.items()}) if hasattr(registry,'engines') else status
     identity=index_status['generation']
@@ -258,6 +270,11 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(self.server.sync.snapshot());return
         if path=='/api/v1/quota/accounts':
             self.send_json({'accounts':self.server.magpie.read()});return
+        if path=='/api/v1/quota/accounts/history':
+            try:start_ms,end_ms=requested_range(urlparse(self.path).query)
+            except ValueError:
+                self.send_json({'error':'时间范围无效'},400);return
+            self.send_json({'charts':self.server.magpie.charts(start_ms,end_ms)});return
         if path.startswith('/api/'):
             self.send_json({'error':'接口不存在'},404);return
         if path=='/':self.path='/index.html'

@@ -109,3 +109,5 @@
 .usage-quota-details>summary:hover { color:var(--text); }
 .usage-quota-details>summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .usage-quota-detail-list { display:grid; gap:22px; margin-top:16px; }
+/* Opened while the charts of Magpie's history are still to arrive: one line under the trigger. */
+.usage-quota-details>.usage-quota-quiet { margin:10px 2px 0; }

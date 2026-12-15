@@ -104,13 +104,15 @@ export function useLiveUsage(initialSnapshot, enabled) {
   return { snapshot, control };
 }
 
-// What Magpie has read of each Codex account: the balances of each account,
-// which the logs do not name. Read every half-minute while the page is on
-// screen; a failed read keeps the last.
-export function useAccountQuotas(enabled) {
-  const [state, setState] = useState({ accounts: null, error: "" });
+// Read a local endpoint every half-minute while the page is on screen. What was
+// read belongs to the path it came from, and stands in while another path is
+// being read, so that what it feeds is not taken off the page for a moment: a
+// hidden page stops until it is on screen again, a read in flight reads again
+// once it lands, and a failed read keeps the last read of that path.
+function usePolledJson(path) {
+  const [state, setState] = useState({ path: "", data: null, error: "" });
   useEffect(() => {
-    if (!enabled) return;
+    if (!path) return;
     let timer = 0, active = true, reading = false;
     const read = async () => {
       clearTimeout(timer);
@@ -118,10 +120,10 @@ export function useAccountQuotas(enabled) {
       if (document.hidden || reading) return;
       reading = true;
       try {
-        const { accounts } = await jsonRequest("/api/v1/quota/accounts");
-        if (active) setState({ accounts, error: "" });
+        const data = await jsonRequest(path);
+        if (active) setState({ path, data, error: "" });
       } catch (error) {
-        if (active) setState(current => ({ ...current, error: error.name === "AbortError" ? "本机服务响应超时" : error.message }));
+        if (active) setState(current => ({ path, data: current.path === path ? current.data : null, error: error.name === "AbortError" ? "本机服务响应超时" : error.message }));
       } finally {
         reading = false;
         if (active) timer = setTimeout(read, 30_000);
@@ -130,6 +132,23 @@ export function useAccountQuotas(enabled) {
     void read();
     document.addEventListener("visibilitychange", read);
     return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", read); };
-  }, [enabled]);
-  return state;
+  }, [path]);
+  // The last read of another path stands in without its error until this path is read: a failed read clears it.
+  return state.path === path ? state : { path, data: path && state.path ? state.data : null, error: "" };
+}
+
+// What Magpie has read of each Codex account: the balances of each account,
+// which the logs do not name.
+export function useAccountQuotas(enabled) {
+  const { data, error } = usePolledJson(enabled ? "/api/v1/quota/accounts" : "");
+  return { accounts: data?.accounts || null, error };
+}
+
+// The charts under those balances, one per account, for a range of time in
+// milliseconds. Read only while asked for.
+export function useAccountHistory(enabled, startMs, endMs) {
+  const path = enabled && startMs < endMs
+    ? `/api/v1/quota/accounts/history?start_ms=${Math.floor(startMs / 60_000) * 60_000}&end_ms=${Math.ceil(endMs / 60_000) * 60_000}` : "";
+  const { data, error } = usePolledJson(path);
+  return { charts: data?.charts || null, error };
 }
