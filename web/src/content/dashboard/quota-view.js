@@ -189,18 +189,94 @@ export function quotaMarks(points, bins, width, events) {
 
 const SHORT_PLANS = { "Gemini Models": "Gemini", "Claude and GPT models": "Claude/GPT" };
 const shortPlan = plan => SHORT_PLANS[plan] || planLabel(plan);
+const shortAccount = label => {
+  if (!label) return "";
+  const at = label.indexOf("@");
+  return at > 0 ? label.slice(0, at) : label;
+};
 
 function compactClock(wall, today, sameDayAs = "") {
   const day = wall.slice(0, 10), hm = wall.slice(11, 16);
-  if (sameDayAs && day === sameDayAs) return hm;
+  if (sameDayAs) return day === sameDayAs ? hm : `${wall.slice(5, 7)}/${wall.slice(8, 10)} ${hm}`;
   if (day === today) return hm;
   return `${wall.slice(5, 7)}/${wall.slice(8, 10)} ${hm}`;
 }
 
-// Derive selectable quota-cycle ranges from the full snapshot history of one provider.
-// Each window's cycle start is ``resets_at - window_minutes``. Active cycles follow
-// "now"; recently expired cycles offer the completed window that just ended.
-export function quotaCycles(quotaRows, timezone, now = Date.now()) {
+function buildCycle({ key, plan, accountLabel = "", minutes, row, resetsMs, timezone, today, now, nowEndMs }) {
+  const windowMs = minutes * 60_000;
+  const active = resetsMs > now;
+  // Skip ancient cycles whose reset passed long ago (over max(window, 7 days)).
+  if (!active && now - resetsMs > Math.max(windowMs, 7 * 86_400_000)) return null;
+  const startMs = resetsMs - windowMs;
+  const endMs = active
+    ? Math.max(nowEndMs, startMs + 60_000)
+    : Math.max(Math.ceil(resetsMs / 60_000) * 60_000, startMs + 60_000);
+  const start = localMinute(new Date(startMs), timezone);
+  const end = localMinute(new Date(endMs), timezone);
+  const windowText = windowLabel(minutes).replace("窗口", "");
+  const shortGroup = shortPlan(plan);
+  const handle = shortAccount(accountLabel);
+  const startText = compactClock(start, today);
+  const spanText = active
+    ? `${startText} ～ 现在`
+    : `${startText} ～ ${compactClock(end, today, start.slice(0, 10))}`;
+  return {
+    key,
+    plan,
+    account: accountLabel,
+    groupLabel: accountLabel ? `${planLabel(plan)} · ${accountLabel}` : planLabel(plan),
+    shortGroup: handle ? `${shortGroup} ${handle}` : shortGroup,
+    windowMinutes: minutes,
+    windowText,
+    pillLabel: `${handle ? `${shortGroup} ${handle}` : shortGroup} ${windowText.replace(/\s+/g, "")}`,
+    start, end, startMs, endMs,
+    resetsAt: row.resets_at,
+    active,
+    followNow: active,
+    remainingPercent: row.remaining_percent,
+    spanText,
+    timestampMs: row.timestamp_ms,
+  };
+}
+
+// Derive selectable quota-cycle ranges from Magpie per-account balances when fresh,
+// otherwise from the full snapshot history of one provider. Each window's cycle start
+// is ``resets_at - window_minutes``. Active cycles follow "now"; recently expired
+// cycles offer the completed window that just ended.
+export function quotaCycles(quotaRows, timezone, now = Date.now(), accounts = null) {
+  const today = localMinute(new Date(now), timezone).slice(0, 10);
+  const nowEndMs = Math.floor(now / 60_000) * 60_000 + 60_000;
+  const freshAccounts = accountSummary(accounts, now, now);
+  if (freshAccounts) {
+    const groups = [];
+    for (const group of freshAccounts) {
+      const cycles = [];
+      let latestAt = -Infinity;
+      for (const window of group.windows || []) {
+        const row = quotaLatest(window);
+        const resetsMs = row?.resets_at ? Date.parse(row.resets_at) : NaN;
+        const minutes = Number(window?.window_minutes);
+        if (!Number.isFinite(resetsMs) || !(minutes > 0)) continue;
+        const cycle = buildCycle({ key: window.key, plan: group.plan || "", accountLabel: group.label || "", minutes, row, resetsMs, timezone, today, now, nowEndMs });
+        if (!cycle) continue;
+        if (row.timestamp_ms > latestAt) latestAt = row.timestamp_ms;
+        cycles.push(cycle);
+      }
+      if (!cycles.length) continue;
+      cycles.sort((a, b) => b.windowMinutes - a.windowMinutes || Number(b.active) - Number(a.active));
+      const handle = shortAccount(group.label);
+      groups.push({
+        key: `${group.plan || ""}:${group.label || ""}`,
+        plan: group.plan || "",
+        account: group.label || "",
+        label: group.label ? `${planLabel(group.plan)} · ${group.label}` : planLabel(group.plan),
+        shortLabel: handle ? `${shortPlan(group.plan)} ${handle}` : shortPlan(group.plan),
+        latestAt,
+        cycles,
+      });
+    }
+    if (groups.length) return groups;
+  }
   if (!Array.isArray(quotaRows) || !quotaRows.length) return [];
   const byWindow = new Map();
   for (const row of quotaRows) {
@@ -222,43 +298,11 @@ export function quotaCycles(quotaRows, timezone, now = Date.now()) {
     const prev = deduped.get(slotKey);
     if (!prev || row.timestamp_ms > prev.row.timestamp_ms) deduped.set(slotKey, { windowKey, plan, row, resetsMs, minutes });
   }
-  const today = localMinute(new Date(now), timezone).slice(0, 10);
-  const nowEndMs = Math.floor(now / 60_000) * 60_000 + 60_000;
   const groups = new Map();
   for (const item of deduped.values()) {
-    const windowMs = item.minutes * 60_000;
-    const active = item.resetsMs > now;
-    // Skip ancient cycles whose reset passed long ago (over max(window, 7 days)).
-    if (!active && now - item.resetsMs > Math.max(windowMs, 7 * 86_400_000)) continue;
-    const startMs = item.resetsMs - windowMs;
-    const endMs = active
-      ? Math.max(nowEndMs, startMs + 60_000)
-      : Math.max(Math.ceil(item.resetsMs / 60_000) * 60_000, startMs + 60_000);
-    const start = localMinute(new Date(startMs), timezone);
-    const end = localMinute(new Date(endMs), timezone);
-    const windowText = windowLabel(item.minutes).replace("窗口", "");
-    const shortGroup = shortPlan(item.plan);
-    const startText = compactClock(start, today);
-    const spanText = active
-      ? `${startText} ～ 现在`
-      : `${startText} ～ ${compactClock(end, today, start.slice(0, 10))}`;
-    const cycle = {
-      key: item.windowKey,
-      plan: item.plan,
-      groupLabel: planLabel(item.plan),
-      shortGroup,
-      windowMinutes: item.minutes,
-      windowText,
-      pillLabel: `${shortGroup} ${windowText.replace(/\s+/g, "")}`,
-      start, end, startMs, endMs,
-      resetsAt: item.row.resets_at,
-      active,
-      followNow: active,
-      remainingPercent: item.row.remaining_percent,
-      spanText,
-      timestampMs: item.row.timestamp_ms,
-    };
-    const group = groups.get(item.plan) || { plan: item.plan, label: planLabel(item.plan), shortLabel: shortGroup, latestAt: -Infinity, cycles: [] };
+    const cycle = buildCycle({ key: item.windowKey, plan: item.plan, minutes: item.minutes, row: item.row, resetsMs: item.resetsMs, timezone, today, now, nowEndMs });
+    if (!cycle) continue;
+    const group = groups.get(item.plan) || { key: item.plan || "unnamed", plan: item.plan, account: "", label: planLabel(item.plan), shortLabel: shortPlan(item.plan), latestAt: -Infinity, cycles: [] };
     if (item.row.timestamp_ms > group.latestAt) group.latestAt = item.row.timestamp_ms;
     group.cycles.push(cycle);
     groups.set(item.plan, group);

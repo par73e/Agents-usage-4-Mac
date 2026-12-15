@@ -7,7 +7,7 @@ import { zoneMinute } from "./range-compare.js";
 import { useAccountHistory } from "./use-live-usage.js";
 import "./quota.css";
 
-const TOP = 18, PLOT = 190, HEIGHT = 242, DAY = 86400000;
+const TOP = 18, DAY = 86400000;
 const number = new Intl.NumberFormat("zh-CN");
 function dateLabel(value, timezone, seconds = false) {
   return new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
@@ -36,12 +36,14 @@ function useStableQuotaRows(rows, key) {
   }, [rows, key]);
 }
 
-function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackground, onGapBackgroundChange, fullRange, onShowRecorded, onResetZoom, provider }) {
+function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackground, onGapBackgroundChange, fullRange, onShowRecorded, onResetZoom, provider, compact = false }) {
   // A chart of Magpie's history is of one account and is named by it; one of the logs is of a plan.
   const account = window.label || "";
   const queryId = account ? "quota_accounts" : provider?.quotaQuery || "quota";
   const isAg = provider?.key === "antigravity";
   const scopeNoun = provider?.noun || "会话";
+  const plotHeight = compact ? 116 : 190;
+  const height = TOP + plotHeight + 34;
   const ref = useRef(null), [width, setWidth] = useState(600);
   const points = useStableQuotaRows(window.points, "snapshot_id");
   const recoveries = useStableQuotaRows(window.events, "id");
@@ -56,7 +58,7 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
   }, [plotted]);
   const plotWidth = Math.max(1, width - QUOTA_LEFT - QUOTA_RIGHT);
   const x = time => QUOTA_LEFT + quotaPosition(time, view.bins) * plotWidth;
-  const y = percent => TOP + PLOT * (1 - percent / 100);
+  const y = percent => TOP + plotHeight * (1 - percent / 100);
   const events = view.events.map(event => ({ ...event, sourceRow: event, band: quotaEventBand(event, view.bins, plotWidth) }));
   const marks = useMemo(() => quotaMarks(view.points, view.bins, plotWidth, view.events), [view, plotWidth]);
   const labels = useMemo(() => timeTicks(view.bins, result.timezone, plotWidth), [view.bins, result.timezone, plotWidth]);
@@ -107,24 +109,24 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
       <div className="usage-quota-tools"><Switch label="显示缺失记录背景" checked={showGapBackground} onChange={onGapBackgroundChange} size="compact" />
         <InfoTooltip label="怎么读这张图"><p>每个点代表一次额度快照，{showGapBackground ? "灰色空档没有记录" : "缺少记录的时段未着色"}；不推算中间百分比。回升区间的标记已加宽，宽度不代表实际时长；{account ? "读数取决于 Magpie 何时读取。" : "日志不含可靠账户身份，切换账户也可能造成变化。"}</p></InfoTooltip></div>
     </div>
-    <div className="usage-chart-plot"><div className="usage-quota-plot" ref={ref} style={{ height: HEIGHT }} data-chart-interaction-root data-reviewed-rows>
-      <svg width="100%" height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label={`${windowLabel(window.window_minutes)}账户剩余额度，0 至 100%，${view.points.length} 条观测`}>
-        <defs><clipPath id={clipId}><rect x={QUOTA_LEFT} y={TOP - 7} width={plotWidth} height={PLOT + 14} /></clipPath></defs>
+    <div className="usage-chart-plot"><div className="usage-quota-plot" ref={ref} style={{ height }} data-chart-interaction-root data-reviewed-rows>
+      <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${windowLabel(window.window_minutes)}账户剩余额度，0 至 100%，${view.points.length} 条观测`}>
+        <defs><clipPath id={clipId}><rect x={QUOTA_LEFT} y={TOP - 7} width={plotWidth} height={plotHeight + 14} /></clipPath></defs>
         {[0, 25, 50, 75, 100].map(percent => <g key={percent}><line x1={QUOTA_LEFT} x2={width - QUOTA_RIGHT} y1={y(percent)} y2={y(percent)} stroke="var(--border)" strokeOpacity=".6" /><text x={QUOTA_LEFT - 9} y={y(percent) + 4} textAnchor="end" fill="var(--secondary)" fontSize="12">{percent}%</text></g>)}
         <g clipPath={`url(#${clipId})`}>
-          {showGapBackground && gaps.map(([a, b], i) => <rect key={i} data-quota-gap-background x={x(Math.max(view.start, a))} y={TOP} width={Math.max(0, x(Math.min(view.end, b)) - x(Math.max(view.start, a)))} height={PLOT} fill="var(--control-hover)" opacity=".5" />)}
+          {showGapBackground && gaps.map(([a, b], i) => <rect key={i} data-quota-gap-background x={x(Math.max(view.start, a))} y={TOP} width={Math.max(0, x(Math.min(view.end, b)) - x(Math.max(view.start, a)))} height={plotHeight} fill="var(--control-hover)" opacity=".5" />)}
           {/* Apply transparency once to the composed layer. Overlapping
               recovery observations must not imply a stronger recovery. */}
           <g data-quota-recovery-layer opacity=".10">
             {events.map(event => <g key={event.id} data-quota-recovery data-narrow-interval={event.band.narrow || undefined}>
-              <rect x={QUOTA_LEFT + (event.band.narrow ? event.band.cueStart : event.band.start)} y={TOP} width={event.band.narrow ? event.band.cueWidth : event.band.actualWidth} height={PLOT} fill="var(--quota-line)" data-recovery-visibility-cue={event.band.narrow || undefined} />
+              <rect x={QUOTA_LEFT + (event.band.narrow ? event.band.cueStart : event.band.start)} y={TOP} width={event.band.narrow ? event.band.cueWidth : event.band.actualWidth} height={plotHeight} fill="var(--quota-line)" data-recovery-visibility-cue={event.band.narrow || undefined} />
             </g>)}
           </g>
         </g>
         {labels.map(({ index, text }) => { const at = QUOTA_LEFT + (index + .5) / view.bins.length * plotWidth;
-          return <text key={view.bins[index].id} x={at} y={TOP + PLOT + 22} textAnchor={at + 20 > width - QUOTA_RIGHT ? "end" : "middle"} fill="var(--secondary)" fontSize="12">{text}</text>; })}
+          return <text key={view.bins[index].id} x={at} y={TOP + plotHeight + 22} textAnchor={at + 20 > width - QUOTA_RIGHT ? "end" : "middle"} fill="var(--secondary)" fontSize="12">{text}</text>; })}
       </svg>
-      {events.map(event => <ChartMark key={event.id} className="usage-quota-recovery-mark" style={{ left: x(event.upper_ms), top: TOP, height: PLOT }}
+      {events.map(event => <ChartMark key={event.id} className="usage-quota-recovery-mark" style={{ left: x(event.upper_ms), top: TOP, height: plotHeight }}
         aria-label={`额度回升区间 ${dateLabel(event.lower_timestamp, result.timezone, true)} 至 ${dateLabel(event.upper_timestamp, result.timezone, true)}，${event.remaining_before}% 到 ${event.remaining_after}%`}
         tooltip={<RecoveryTooltip event={event} timezone={result.timezone} narrow={event.band.narrow} />}
         context={{ kind: "chart", chartType: "quota", label: "观察到额度回升", value: event.remaining_after, row: event.sourceRow }} />)}
@@ -193,6 +195,19 @@ function QuotaAccounts({ result, windows, accounts, accountError, sourceRows, pr
   const points = useMemo(() => rows.map(row => row.point), [rows]);
   const end = Date.parse(result.end);
   const now = useQuotaClock(points, rows, isAg, end, quotaRefreshing, onRefreshQuota);
+  const hasSecondary = useMemo(() => groups.some(group => group.windows.length > 1 && group.windows.some(w => w.window_minutes <= 300)), [groups]);
+  const [expandShort, setExpandShort] = useState(() => {
+    try { return localStorage.getItem("codex-usage:quota-expand-short") === "true"; } catch { return false; }
+  });
+  useEffect(() => { try { localStorage.setItem("codex-usage:quota-expand-short", String(expandShort)); } catch {} }, [expandShort]);
+  const displayGroups = useMemo(() => groups.map(group => {
+    const primary = group.windows.filter(w => w.window_minutes > 300);
+    const short = group.windows.filter(w => w.window_minutes <= 300);
+    const items = !expandShort && primary.length && short.length
+      ? primary.map((window, index) => ({ group, window, index, rowCount: primary.length, point: quotaLatest(window), collapsedShort: index === 0 ? short : [] }))
+      : group.windows.map((window, index) => ({ group, window, index, rowCount: group.windows.length, point: quotaLatest(window), collapsedShort: [] }));
+    return { key: `${group.plan || ""}:${group.label || ""}`, items };
+  }), [groups, expandShort]);
   const reachesNow = end > now - DAY;
   const includesNow = end >= now - 15 * 60_000;
   const ids = new Set(rows.map(row => row.point.snapshot_id));
@@ -209,10 +224,11 @@ function QuotaAccounts({ result, windows, accounts, accountError, sourceRows, pr
     ? "每个数字是通过本机 agy usage --json 在启动、手动同步或到达预计重置时间自动核验时保存的实时账户额度：按模型组显示最近一次采样的剩余比例、采样时间，以及当时预计的重置时间；不含付费 AI Credits 数值余额，也不从 Token 用量换算百分比。"
     : "每个数字是日志报告的一次账户额度观测：所选范围内最近一次观测的剩余比例、观测时间，以及当时预计的重置时间。超过预计重置时间后会标示“预计已重置”，实际恢复比例将在下次新会话写入日志后更新。日志只写明套餐、不写明账号，同一套餐的多个账号合在一行；没有记录的时长不推算，也不从 Token 用量换算百分比。";
   return <DataComponent id={isAg ? "antigravity-quota-accounts" : byAccount ? "codex-account-balances" : "quota-accounts"} queryId={byAccount ? "quota_accounts" : provider?.quotaQuery || "quota"} kind="custom" title="账户额度" description={description}
-    variant="card" className="usage-quota-card usage-quota-accounts" displayRows={points} sourceRows={evidence} scopeFilters={scopeFilters}>
+    variant="card" className="usage-quota-card usage-quota-accounts" displayRows={points} sourceRows={evidence} scopeFilters={scopeFilters}
+    headerControls={hasSecondary ? <div className="usage-quota-summary-tools"><Switch label="展开 5 小时" checked={expandShort} onChange={setExpandShort} size="compact" /></div> : null}>
     <div className="usage-quota-account-scroll"><table className="usage-quota-account-table" data-provider={provider?.key} data-source={byAccount ? "magpie" : undefined} data-reviewed-rows aria-label={`各${subject}的剩余额度`}>
       <thead><tr><th scope="col">{subject}</th><th scope="col">剩余</th><th scope="col">窗口</th><th scope="col">观测时间</th><th scope="col">预计重置</th></tr></thead>
-      <tbody>{rows.map(({ group, window, index, point }) => {
+      {displayGroups.map(section => <tbody key={section.key} className="usage-quota-group">{section.items.map(({ group, window, index, rowCount, point, collapsedShort }) => {
         const staleDays = reachesNow ? daysAgo(point.timestamp_ms, now) : 0;
         // Magpie writes about once a minute: a reading a gap old is said beside its time.
         const stale = byAccount ? readingAge(point.timestamp_ms, now) : staleDays >= 1 ? `已 ${staleDays} 天没有新记录` : "";
@@ -226,16 +242,23 @@ function QuotaAccounts({ result, windows, accounts, accountError, sourceRows, pr
             ? `上次观测于 ${dateLabel(point.timestamp, zone)}，预计在 ${dateLabel(point.resets_at, zone)} 重置。已到预计时间，页面会自动调用 agy usage 核验最新额度。`
             : `上次日志观测于 ${dateLabel(point.timestamp, zone)}，预计在 ${dateLabel(point.resets_at, zone)} 重置。当前已过预计时间，发起新会话写入日志后将更新为实测值。`)
           : undefined;
-        return <tr key={window.key} data-window-tier={isShortWindow ? "secondary" : "primary"} data-reset-passed={reset.expectedReset || undefined}>
-          {index === 0 && <th scope="rowgroup" rowSpan={group.windows.length}>{planLabel(group.plan)}{group.label && <small className="usage-quota-account">{group.label}</small>}</th>}
+        const isGroupEnd = index === rowCount - 1;
+        return <tr key={window.key} data-window-tier={isShortWindow ? "secondary" : "primary"} data-group-end={isGroupEnd || undefined} data-reset-passed={reset.expectedReset || undefined}>
+          {index === 0 && <th scope="rowgroup" rowSpan={rowCount} data-single-window={rowCount === 1 || undefined}>{planLabel(group.plan)}{group.label && <small className="usage-quota-account">{group.label}</small>}</th>}
           <td data-tone={tone}><span className="usage-quota-meter" aria-hidden="true"><i style={{ width: `${point.remaining_percent}%` }} /></span><strong>{point.remaining_percent}%</strong></td>
-          <td>{windowLabel(window.window_minutes).replace("窗口", "")}</td>
+          <td>{windowLabel(window.window_minutes).replace("窗口", "")}{collapsedShort.map(sw => {
+            const sp = quotaLatest(sw);
+            const sr = includesNow ? quotaResetState(sp, now) : { phase: "none", text: "", expectedReset: false };
+            const sTone = sr.expectedReset ? "reset" : quotaTone(sp.remaining_percent);
+            const sTitle = `${windowLabel(sw.window_minutes)}：剩余 ${sp.remaining_percent}% · 观测 ${dateLabel(sp.timestamp, zone)}${sp.resets_at ? ` · 预计重置 ${dateLabel(sp.resets_at, zone)}${sr.text ? `（${sr.text}）` : ""}` : ""} · 点击展开详情`;
+            return <button key={sw.key} type="button" className="usage-quota-short-pill" data-tone={sTone} title={sTitle} onClick={() => setExpandShort(true)}>5h {sr.expectedReset ? "已重置" : `${sp.remaining_percent}%`}</button>;
+          })}</td>
           <td>{dateLabel(point.timestamp, zone)}{stale && <span className="usage-stale-chip">{stale}</span>}</td>
           <td>{point.resets_at ? <>{dateLabel(point.resets_at, zone)}{reset.expectedReset
             ? <span className={`usage-quota-reset-chip ${isAg && quotaRefreshing ? "is-checking" : "is-reset"}`} title={resetTip}>{isAg && quotaRefreshing ? "到时 · 自动核验中…" : "预计已重置"}</span>
             : reset.phase === "imminent" ? <span className="usage-quota-reset-chip is-imminent">{reset.text}</span>
             : reset.text && <small className="usage-quota-reset-rel">{reset.text}</small>}</> : "未记录"}</td>
-        </tr>; })}</tbody>
+        </tr>; })}</tbody>)}
     </table></div>
     {resetReadyLabels.length > 0 && <p className="usage-quota-reset-banner" role="status" title={byAccount ? "按 Magpie 上次读取的预计重置时间推算，下次读取后更新实测值" : isAg ? "已触发自动核验最新额度" : "按上次日志的预计重置时间推算，发起新会话后更新实测值"}>
       <span className="usage-quota-reset-dot" aria-hidden="true" />
@@ -259,10 +282,31 @@ export function QuotaCharts({ result, zoom, sourceRows, fullRange, onShowRecorde
   useEffect(() => { try { localStorage.setItem("codex-usage:quota-gap-background", String(showGapBackground)); } catch {} }, [showGapBackground]);
   // The charts are folded under the summary and are put on the page only while opened.
   const [open, setOpen] = useState(false);
+  const [detailFilter, setDetailFilter] = useState("all");
+  const [compactCharts, setCompactCharts] = useState(() => {
+    try { const saved = localStorage.getItem("codex-usage:quota-compact-charts"); return saved == null ? true : saved === "true"; } catch { return true; }
+  });
+  useEffect(() => { try { localStorage.setItem("codex-usage:quota-compact-charts", String(compactCharts)); } catch {} }, [compactCharts]);
   // While opened, each account's charts are read for the selected range, and read again while the page is on screen.
   const history = useAccountHistory(byAccount && open, fullRange?.start_ms, fullRange?.end_ms);
   // The charts follow the summary's order: by account where Magpie names them, else by plan as the logs do.
   const charts = useMemo(() => byAccount ? history.charts || [] : quotaChartOrder(windows), [byAccount, history.charts, windows]);
+  const detailGroups = useMemo(() => {
+    const map = new Map();
+    for (const w of charts) {
+      const key = `${w.plan_type || ""}:${w.label || ""}`;
+      if (!map.has(key)) {
+        const handle = w.label ? (w.label.includes("@") ? w.label.slice(0, w.label.indexOf("@")) : w.label) : "";
+        map.set(key, { key, label: handle ? `${planLabel(w.plan_type)} ${handle}` : planLabel(w.plan_type), count: 0 });
+      }
+      map.get(key).count += 1;
+    }
+    return [...map.values()];
+  }, [charts]);
+  const activeDetailFilter = detailFilter === "all" || detailGroups.some(g => g.key === detailFilter) ? detailFilter : "all";
+  const visibleCharts = activeDetailFilter === "all"
+    ? charts
+    : charts.filter(w => `${w.plan_type || ""}:${w.label || ""}` === activeDetailFilter);
   const windowCount = byAccount ? accounts.reduce((total, group) => total + group.windows.length, 0) : charts.length;
   if (!windows.length && !accounts) return <section className="usage-rank-card" aria-label="账户剩余额度"><div className="usage-rank-head"><h2>账户剩余额度</h2></div><p className="usage-rank-empty">{isAg
     ? (fetchError ? `暂未拉取到 Anti Gravity 账户额度（${fetchError}）。确认本机 agy 已登录且网络可用后点击“立即同步”重试；不会从 Token 用量换算百分比。`
@@ -277,8 +321,15 @@ export function QuotaCharts({ result, zoom, sourceRows, fullRange, onShowRecorde
     {/* The details is open exactly while ``open`` says, also after a range without it took it off the page. */}
     {(byAccount || windows.length > 0) && <details className="usage-quota-details" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>查看额度变化明细 · {windowCount} 个窗口</summary>
       {open && <>{missing && <p className={history.error ? "usage-quota-fetch-note" : "usage-quota-quiet"} role="status">{missing}</p>}
-        {charts.length > 0 && <div className="usage-quota-detail-list">{charts.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={result.quota.gap_threshold_ms}
-          showGapBackground={showGapBackground} onGapBackgroundChange={setShowGapBackground} fullRange={fullRange} onShowRecorded={onShowRecorded} onResetZoom={onResetZoom} provider={provider} />)}</div>}</>}
+        {(detailGroups.length > 1 || charts.length > 1) && <div className="usage-quota-detail-bar">
+          {detailGroups.length > 1 && <div className="usage-quota-detail-filter" role="group" aria-label="按账户或模型组筛选明细图">
+            <button type="button" className={activeDetailFilter === "all" ? "is-active" : ""} aria-pressed={activeDetailFilter === "all"} onClick={() => setDetailFilter("all")}>全部 ({charts.length})</button>
+            {detailGroups.map(group => <button key={group.key} type="button" className={activeDetailFilter === group.key ? "is-active" : ""} aria-pressed={activeDetailFilter === group.key} onClick={() => setDetailFilter(group.key)}>{group.label}</button>)}
+          </div>}
+          {charts.length > 1 && <div className="usage-quota-detail-tools"><Switch label="紧凑显示" checked={compactCharts} onChange={setCompactCharts} size="compact" /></div>}
+        </div>}
+        {visibleCharts.length > 0 && <div className={`usage-quota-detail-list${compactCharts && visibleCharts.length > 1 ? " is-compact" : ""}`}>{visibleCharts.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={result.quota.gap_threshold_ms}
+          showGapBackground={showGapBackground} onGapBackgroundChange={setShowGapBackground} fullRange={fullRange} onShowRecorded={onShowRecorded} onResetZoom={onResetZoom} provider={provider} compact={compactCharts && visibleCharts.length > 1} />)}</div>}</>}
     </details>}
   </section>;
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { pickerMeta, searchableText } from "./providers.js";
+import { searchableText, spanLabel } from "./providers.js";
 import { exact, short } from "./format.js";
 
 // Multi-select over the sessions, or tasks, that have usage in the applied range.
@@ -81,11 +81,14 @@ export function SessionPicker({ options, selection, onChange, disabled, noun = "
       </div>
       <div className="usage-session-list">
         {shown.length ? shown.map(option => {
-          const meta = pickerMeta(option, timezone).join(" · ");
+          const span = spanLabel(option.first, option.latest, timezone);
           return <div className="usage-session-row-wrap" key={option.id}>
             <label className="usage-session-row">
               <input type="checkbox" disabled={disabled} checked={ids.has(option.id)} onChange={() => toggle(option.id)} />
-              <span className="usage-session-name"><strong title={option.title}>{option.title}</strong>{meta && <small>{meta}</small>}</span>
+              <span className="usage-session-name">
+                <strong title={option.title}>{option.title}</strong>
+                {(option.project || span) && <small className="usage-session-meta">{option.project && <span className="usage-workspace-tag" title={option.project}>{option.project}</span>}{span && <span>{span}</span>}</small>}
+              </span>
               <span className="usage-session-tokens" title={exact(option.tokens)}>{short(option.tokens)}<small>tokens{option.estimated_tokens ? " · 含区间估算" : ""}</small></span>
             </label>
             <button type="button" className="usage-session-only" disabled={disabled} title={`仅查看这个${noun}`} onClick={() => { onChange({ mode: "explicit", ids: [option.id] }); close(); }}>只看</button>

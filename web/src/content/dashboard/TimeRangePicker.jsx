@@ -27,7 +27,7 @@ const completeDates = value => Array.isArray(value) && value.length === 2 && val
 // part of the view, so one source's ranges never surface under another.
 // ``providerLabel`` and ``providerCount`` name the choice of applying a change
 // to this source only, which is the default, or to every source at once.
-export function TimeRangePicker({ value, followNow, relativeKey, onApply, storageKey = "codex-usage:recent-ranges", providerLabel = "当前平台", providerCount = 1, quotaRows = [] }) {
+export function TimeRangePicker({ value, followNow, relativeKey, onApply, storageKey = "codex-usage:recent-ranges", providerLabel = "当前平台", providerCount = 1, quotaRows = [], accountQuotas = null }) {
   const root = useRef(null), picker = useRef(null), line = useRef(null), cycleMenu = useRef(null);
   // When the page was moved to show the panel: from where, and where it then was.
   const moved = useRef(null);
@@ -165,7 +165,7 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
     setHistory(current => rememberRange(current, { ...next, followNow: nextFollow, relativeKey: nextRelative }));
     setError(""); dismiss(); setCycleOpen(false); setDates(pickerValue(next));
   }
-  const cycleGroups = useMemo(() => quotaCycles(quotaRows, value.timezone), [quotaRows, value.timezone, cycleOpen]);
+  const cycleGroups = useMemo(() => quotaCycles(quotaRows, value.timezone, Date.now(), accountQuotas?.accounts), [quotaRows, accountQuotas?.accounts, value.timezone, cycleOpen]);
   const activeCycle = useMemo(() => matchQuotaCycle(cycleGroups, value, followNow, relativeKey), [cycleGroups, value, followNow, relativeKey]);
   // "昨天" is a fixed range: it keeps its own name and highlight without following now.
   function choosePreset(key, scopeOverride) { commit(presetRange(key, value.timezone), key !== "yesterday", key, scopeOverride); }
@@ -246,7 +246,7 @@ export function TimeRangePicker({ value, followNow, relativeKey, onApply, storag
               <svg className="usage-cycle-caret" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
             </button>
             {cycleOpen && <div className="usage-cycle-popover" role="menu" aria-label="按额度周期筛选">
-              {cycleGroups.map(group => <div className="usage-cycle-group" key={group.plan || "unnamed"}>
+              {cycleGroups.map(group => <div className="usage-cycle-group" key={group.key || group.label || group.plan || "unnamed"}>
                 <div className="usage-cycle-group-label">{group.label}</div>
                 {group.cycles.map(cycle => {
                   const selected = activeCycle?.key === cycle.key;

@@ -55,24 +55,37 @@
 .usage-quota-accounts { min-width:0; }
 /* A wide table scrolls inside the card instead of widening the page. */
 .usage-quota-account-scroll { overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
-.usage-quota-account-table { width:100%; min-width:640px; table-layout:fixed; border-collapse:collapse; font-size:12px; }
-.usage-quota-account-table th,.usage-quota-account-table td { padding:10px 14px 10px 0; border-bottom:1px solid var(--border); white-space:nowrap; text-align:left; overflow:hidden; text-overflow:ellipsis; }
+.usage-quota-account-table { width:100%; min-width:640px; table-layout:fixed; border-collapse:separate; border-spacing:0; font-size:12px; font-variant-numeric:tabular-nums; }
+.usage-quota-account-table th,.usage-quota-account-table td { padding:10px 14px 10px 0; border-bottom:1px solid var(--border); white-space:nowrap; text-align:left; overflow:hidden; text-overflow:ellipsis; transition:background-color .12s ease; }
+.usage-quota-account-table thead th:first-child,.usage-quota-account-table tbody th { padding-left:10px; }
+.usage-quota-account-table thead th:last-child,.usage-quota-account-table tbody td:last-child { padding-right:10px; }
 .usage-quota-account-table thead th { font-weight:500; color:var(--secondary); }
-.usage-quota-account-table thead th:nth-child(1) { width:92px; }
-.usage-quota-account-table[data-provider="antigravity"] thead th:nth-child(1) { width:180px; }
+.usage-quota-account-table thead th:nth-child(1) { width:102px; }
+.usage-quota-account-table[data-provider="antigravity"] thead th:nth-child(1) { width:188px; }
 /* A reading names its account and carries its age once Magpie has been quiet a
    while: the time column holds both, and the table scrolls inside the card before
    a cell is cut. */
-.usage-quota-account-table[data-source="magpie"] { min-width:988px; }
-.usage-quota-account-table[data-source="magpie"] thead th:nth-child(1) { width:172px; }
-.usage-quota-account-table[data-source="magpie"] thead th:nth-child(4) { width:268px; }
-.usage-quota-account-table thead th:nth-child(2) { width:215px; }
-.usage-quota-account-table thead th:nth-child(3) { width:92px; }
-.usage-quota-account-table tbody tr:hover td { background:color-mix(in srgb, var(--control-hover) 55%, transparent); }
+.usage-quota-account-table[data-source="magpie"] { min-width:780px; }
+.usage-quota-account-table[data-source="magpie"] thead th:nth-child(1) { width:176px; }
+.usage-quota-account-table[data-source="magpie"] thead th:nth-child(4) { width:215px; }
+.usage-quota-account-table thead th:nth-child(2) { width:205px; }
+.usage-quota-account-table thead th:nth-child(3) { width:126px; }
+/* Full-row rounded hover across the whole account group (including the left account cell). */
+.usage-quota-account-table tbody.usage-quota-group:hover th,
+.usage-quota-account-table tbody.usage-quota-group:hover td { background:color-mix(in srgb, var(--control-hover) 62%, transparent); }
+.usage-quota-account-table tbody.usage-quota-group:hover th,
+.usage-quota-account-table tbody.usage-quota-group:hover tr:last-child td { border-bottom-color:transparent; }
+.usage-quota-account-table tbody.usage-quota-group th { border-top-left-radius:8px; border-bottom-left-radius:8px; }
+.usage-quota-account-table tbody.usage-quota-group tr:first-child td:last-child { border-top-right-radius:8px; }
+.usage-quota-account-table tbody.usage-quota-group tr:last-child td:last-child { border-bottom-right-radius:8px; }
+/* Softer inner hairline between primary & 5h rows of the same account; crisp border between accounts. */
+.usage-quota-account-table tbody tr:not([data-group-end]) td { border-bottom-color:color-mix(in srgb, var(--border) 48%, transparent); }
 /* The plan is written once, beside the first of its windows. */
 .usage-quota-account-table tbody th { font-weight:600; color:var(--text); vertical-align:top; }
+.usage-quota-account-table tbody th[data-single-window] { vertical-align:middle; }
 .usage-quota-account-table tbody th small { display:block; margin-top:2px; font-size:11px; font-weight:400; color:var(--secondary); }
-.usage-quota-account-table tbody tr:last-child th,.usage-quota-account-table tbody tr:last-child td { border-bottom:0; }
+.usage-quota-account-table tbody:last-of-type tr:last-child td,
+.usage-quota-account-table tbody:last-of-type th { border-bottom:0; }
 /* How much of the window is left, in the colour of the quota points. With nothing left the track stays empty. */
 .usage-quota-meter { display:inline-block; width:132px; height:6px; margin-right:10px; border-radius:3px; background:var(--chart-neutral-fill); vertical-align:1px; overflow:hidden; }
 .usage-quota-meter i { display:block; height:100%; border-radius:3px; background:var(--quota-line); transition:width .2s ease; }
@@ -108,6 +121,20 @@
 .usage-quota-details[open]>summary::after { transform:translateY(2.5px) rotate(-135deg); }
 .usage-quota-details>summary:hover { color:var(--text); }
 .usage-quota-details>summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.usage-quota-detail-list { display:grid; gap:22px; margin-top:16px; }
+.usage-quota-summary-tools { display:flex; align-items:center; margin-right:6px; }
+.usage-quota-short-pill { display:inline-flex; align-items:center; margin-left:7px; padding:0 6px; border:1px solid var(--border); border-radius:999px; background:var(--control); color:var(--secondary); font:inherit; font-size:10px; font-weight:500; line-height:1.55; vertical-align:1px; cursor:pointer; transition:border-color .14s ease, color .14s ease, background-color .14s ease; }
+.usage-quota-short-pill:hover { border-color:var(--border-strong); color:var(--text); background:var(--control-hover); }
+.usage-quota-short-pill[data-tone="critical"] { color:var(--negative); border-color:color-mix(in srgb, var(--negative) 42%, transparent); background:color-mix(in srgb, var(--negative) 10%, transparent); }
+.usage-quota-short-pill[data-tone="low"] { color:var(--attention); border-color:color-mix(in srgb, var(--attention) 42%, transparent); background:color-mix(in srgb, var(--attention) 10%, transparent); }
+.usage-quota-short-pill[data-tone="reset"] { color:var(--positive); border-color:color-mix(in srgb, var(--positive) 42%, transparent); background:color-mix(in srgb, var(--positive) 10%, transparent); }
+.usage-quota-detail-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-top:12px; }
+.usage-quota-detail-filter { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.usage-quota-detail-tools { display:flex; align-items:center; margin-left:auto; }
+.usage-quota-detail-filter button { border:1px solid var(--border); border-radius:999px; padding:3px 10px; background:var(--control); color:var(--secondary); font:inherit; font-size:11.5px; font-weight:500; cursor:pointer; transition:background-color .14s ease, color .14s ease, border-color .14s ease; }
+.usage-quota-detail-filter button:hover { background:var(--control-hover); color:var(--text); }
+.usage-quota-detail-filter button.is-active { background:color-mix(in srgb, var(--accent) 12%, var(--control)); border-color:color-mix(in srgb, var(--accent) 42%, transparent); color:var(--accent); font-weight:600; }
+.usage-quota-detail-list { display:grid; gap:22px; margin-top:14px; }
+.usage-quota-detail-list.is-compact { gap:16px; }
+@media (min-width:1100px) { .usage-quota-detail-list.is-compact { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 /* Opened while the charts of Magpie's history are still to arrive: one line under the trigger. */
 .usage-quota-details>.usage-quota-quiet { margin:10px 2px 0; }

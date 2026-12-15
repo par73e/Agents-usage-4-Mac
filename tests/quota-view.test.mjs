@@ -238,3 +238,24 @@ test('a reading older than a gap is said beside its time, in minutes, then hours
   assert.equal(readingAge(NOW-3*3600_000,NOW),'已 3 小时没有新读数');
   assert.equal(readingAge(NOW-26*3600_000,NOW),'已 1 天没有新读数');
 });
+test('quotaCycles prefers fresh Magpie per-account balances and keeps end date on cross-day expired cycles',()=>{
+  const now=Date.parse('2026-12-15T07:26:00Z'); // 15:26 Asia/Shanghai
+  const accounts=[
+    { label:'a···07@gmail.com', plan:'plus', windows:[
+      { key:'a7', window_minutes:10080, points:[{ timestamp_ms:now-60_000, remaining_percent:82, resets_at:'2026-12-21T10:54:00Z' }] },
+      { key:'a5', window_minutes:300, points:[{ timestamp_ms:now-60_000, remaining_percent:0, resets_at:'2026-12-15T07:41:00Z' }] },
+    ]},
+    { label:'w···05@gmail.com', plan:'plus', windows:[
+      { key:'w7', window_minutes:10080, points:[{ timestamp_ms:now-120_000, remaining_percent:5, resets_at:'2026-12-19T05:16:00Z' }] },
+    ]},
+  ];
+  const groups=quotaCycles([], 'Asia/Shanghai', now, accounts);
+  assert.deepEqual(groups.map(g=>g.label), ['Plus · a···07@gmail.com', 'Plus · w···05@gmail.com']);
+  assert.equal(groups[0].cycles[0].pillLabel, 'Plus a···07 7天');
+  assert.equal(groups[0].cycles[0].start, '2026-12-14T18:54');
+  assert.equal(groups[1].cycles[0].pillLabel, 'Plus w···05 7天');
+  // Cross-day expired cycle ending today keeps both month/day labels (not "11/15 14:33 ～ 14:34").
+  const expiredRow=[{ window_key:'codex:primary:43200', plan_type:'free', window_minutes:43200, timestamp_ms:now-DAY, remaining_percent:91, resets_at:'2026-12-15T06:33:12Z' }];
+  const fallback=quotaCycles(expiredRow, 'Asia/Shanghai', now, null);
+  assert.equal(fallback[0].cycles[0].spanText, '11/15 14:33 ～ 12/15 14:34');
+});
