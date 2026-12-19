@@ -93,6 +93,17 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   // The last used settings are the starting point for a source opened for the first time.
   useEffect(() => { for (const [key, value] of Object.entries({ timezone: applied.timezone, granularity, mode, axis })) write(key, value); }, [applied.timezone, granularity, mode, axis]);
   useEffect(() => {
+    // The bundled snapshot can be older than the local index after the page
+    // has been idle. Wait for useLiveUsage to reconcile it before issuing
+    // queries tagged with its old generation.
+    const indexReady = !localRefresh || localRefresh.connected
+      && (!localRefresh.busy || localRefresh.quotaRefreshing)
+      && (!localRefresh.snapshotGeneration || localRefresh.snapshotGeneration === queries.index_state?.rows?.[0]?.generation);
+    if (!indexReady) {
+      setLoading(true);
+      setError("");
+      return () => { request.current++; setDashboardBusy(false); };
+    }
     if (noRecords) { setLoading(false); setError(""); return; }
     const current = ++request.current; setLoading(true); setError(""); setDashboardBusy(true);
     post("/api/v1/query", { provider: provider.key, generation: index?.generation, start: applied.start, end: applied.end, timezone: applied.timezone, granularity, include_compaction: includeCompaction, sessions: selection }).then(data => {
@@ -120,11 +131,14 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
       setError(e.message);
     }).finally(() => { if (request.current === current) { setLoading(false); setDashboardBusy(false); } });
     return () => { request.current++; setDashboardBusy(false); };
-  }, [provider, noRecords, index?.generation, applied, granularity, includeCompaction, selection, reconcile, followNow, relativeKey, queryKey]);
+  }, [provider, noRecords, index?.generation, applied, granularity, includeCompaction, selection, reconcile, followNow, relativeKey, queryKey, localRefresh?.busy, localRefresh?.connected]);
   // Codex counts its compaction calls in or out by its own setting, whichever source is on screen.
   const codexCompaction = provider.key === "codex" ? includeCompaction : parseStored(read("view:codex"))?.includeCompaction ?? true;
-  const comparison = usePreviousPeriod({ provider, generation: index?.generation, applied, includeCompaction, selection, reconcile, refreshKey: localRefresh?.checkedAt });
-  const agentModels = useAgentModels({ applied, indexes, reconcile, refreshKey: localRefresh?.checkedAt, codexCompaction });
+  const liveReady = !localRefresh || localRefresh.connected
+    && (!localRefresh.busy || localRefresh.quotaRefreshing)
+    && (!localRefresh.snapshotGeneration || localRefresh.snapshotGeneration === queries.index_state?.rows?.[0]?.generation);
+  const comparison = usePreviousPeriod({ provider, generation: index?.generation, applied, includeCompaction, selection, reconcile, refreshKey: localRefresh?.checkedAt, ready: liveReady });
+  const agentModels = useAgentModels({ applied, indexes, reconcile, refreshKey: localRefresh?.checkedAt, codexCompaction, ready: liveReady });
   // Magpie reads the balance of each Codex account. Asked beside the first usage query, so the
   // summary is drawn once with the reading, not drawn by the logs and then redrawn.
   const accountQuotas = useAccountQuotas(provider.key === "codex");

@@ -10,16 +10,16 @@ export const PROVIDERS = Object.freeze([
     chartNote: "整次响应按日志时间归属；模型与推理强度为日志配置。",
   }),
   Object.freeze({
-    key: "claude", label: "Claude Code", noun: "会话", unit: "次响应", countLabel: "响应次数",
-    usageQuery: "claude_usage", sourceLabel: "本机会话记录", origin: "~/.claude/projects 下的会话记录",
-    fileWord: "个会话记录文件", recordWord: "条唯一响应", detailWord: "逐响应明细", searchPlaceholder: "搜索会话名称、项目或时间",
-    chartNote: "整次响应按记录时间归属；模型与推理强度取自会话记录。",
-  }),
-  Object.freeze({
     key: "antigravity", label: "Anti Gravity", noun: "任务", unit: "条记录", countLabel: "记录条数",
     usageQuery: "antigravity_usage", quotaQuery: "antigravity_quota", sourceLabel: "本机用量台账与 CLI 记录", origin: "Antigravity Pulse 的本地用量台账和 Anti Gravity CLI 的对话记录",
     fileWord: "个用量文件", recordWord: "条记录", detailWord: "逐条记录", searchPlaceholder: "搜索任务名称、工作区或时间",
     chartNote: "每条记录按记录时间戳归属；模型与强度拆自模型标签，CLI 记录的标签由模型 ID 转成同一写法。",
+  }),
+  Object.freeze({
+    key: "claude", label: "Claude Code", noun: "会话", unit: "次响应", countLabel: "响应次数",
+    usageQuery: "claude_usage", sourceLabel: "本机会话记录", origin: "~/.claude/projects 下的会话记录",
+    fileWord: "个会话记录文件", recordWord: "条唯一响应", detailWord: "逐响应明细", searchPlaceholder: "搜索会话名称、项目或时间",
+    chartNote: "整次响应按记录时间归属；模型与推理强度取自会话记录。",
   }),
 ]);
 

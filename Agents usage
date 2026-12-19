@@ -1,0 +1,6 @@
+#!/bin/sh
+# launchd starts the service through this file. System Settings lists a background
+# item under the name of the file it runs, so the service shows there as "Agents usage".
+# The port comes from the launchd definition; started by hand, it is the default one.
+cd "$(dirname "$0")"
+exec /usr/bin/python3 -m backend.app "$@"

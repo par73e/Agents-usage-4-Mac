@@ -41,13 +41,13 @@ class ProviderRegistry:
         if name not in self.engines:raise QueryError('不支持这个智能体数据源。')
         return self.engines[name]
 
-    def refresh(self, wait_quota=True):
+    def refresh(self, wait_quota=True, quiet_error=False):
         # Callers serialize scans (LogSync holds its own lock). Run every source
         # in parallel so disk scans never queue behind each other.
         statuses={};failures={}
         def run(name, engine):
-            if name=='antigravity' and not wait_quota:
-                return engine.refresh(wait_quota=False)
+            if name=='antigravity':
+                return engine.refresh(wait_quota=wait_quota,quiet_error=quiet_error)
             return engine.refresh()
         with ThreadPoolExecutor(max_workers=max(1,len(self.engines))) as pool:
             futures={name:pool.submit(run,name,engine) for name,engine in self.engines.items()}

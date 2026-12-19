@@ -21,40 +21,86 @@ async function jsonRequest(path, options = {}, settle = false) {
   } finally { clearTimeout(timer); }
 }
 
+const RETURN_REFRESH_MS = 60_000;
+const INDEX_REFRESH_POLL_MS = 650;
+const INDEX_REFRESH_MAX_POLLS = 30;
+
+function sleep(milliseconds) {
+  return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
 // Poll only lightweight status. Reviewed rows and their generation travel together.
 export function useLiveUsage(initialSnapshot, enabled) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const [state, setState] = useState({ connected: false, busy: Boolean(enabled), quotaRefreshing: false, error: "", failures: {}, checkedAt: null });
+  const [state, setState] = useState({ connected: false, busy: Boolean(enabled), quotaRefreshing: false, error: "", failures: {}, checkedAt: null, snapshotGeneration: null });
   const latest = useRef(initialSnapshot);
   const currentGeneration = useRef(null), pending = useRef(null), mounted = useRef(false);
-  const revision = useRef(0), pollTimer = useRef(0), pollAttempts = useRef(0);
+  const revision = useRef(0), pollTimer = useRef(0), pollAttempts = useRef(0), lastCheckedAt = useRef(0);
   const stopTimer = useCallback(() => { clearTimeout(pollTimer.current); pollTimer.current = 0; }, []);
 
   const synchronize = useCallback(async (operation = "status", provider = "antigravity") => {
     if (!enabled || !mounted.current) return;
-    const explicit = operation !== "status";
+    const isScan = operation === "scan" || operation === "auto-scan";
+    const explicit = operation === "scan" || operation === "quota";
     if (!explicit && pending.current) return pending.current;
-    if (explicit) {
+    if (explicit || operation === "auto-scan") {
       revision.current++;
       pollAttempts.current = 0;
     }
     stopTimer();
     const current = revision.current;
     const active = () => mounted.current && revision.current === current;
-    if (explicit || !currentGeneration.current) {
+    if (explicit || operation === "auto-scan" || !currentGeneration.current) {
       setState(s => ({ ...s, busy: true, quotaRefreshing: operation === "quota", quotaPollingTimedOut: false }));
     }
     const request = (async () => {
       try {
-        const path = operation === "scan" ? "/api/v1/index/refresh" : operation === "quota" ? "/api/v1/quota/refresh" : "/api/v1/status";
-        const options = explicit ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(operation === "quota" ? { provider } : {}) } : {};
-        const status = await jsonRequest(path, options, operation === "scan");
+        const path = isScan ? "/api/v1/index/refresh" : operation === "quota" ? "/api/v1/quota/refresh" : "/api/v1/status";
+        const body = operation === "quota" ? { provider } : operation === "auto-scan" ? { quiet: true } : {};
+        const options = isScan || operation === "quota" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+        let status = await jsonRequest(path, options, isScan);
         if (!active()) return latest.current;
-        if (status.generation !== currentGeneration.current) {
-          const next = await jsonRequest("/api/v1/snapshot");
+        const checkedMs = status.checked_at ? Date.parse(status.checked_at) : NaN;
+        if (Number.isFinite(checkedMs)) lastCheckedAt.current = checkedMs;
+        else if (isScan) lastCheckedAt.current = Date.now();
+
+        // A quiet scan replaces the three provider indexes in parallel.  During
+        // that short publication window the status endpoint can report a mixed
+        // generation.  Do not let the dashboard query that moving state.  The
+        // old version remains visible while we wait for one completed status.
+        let polls = 0;
+        while (!isScan && status.refreshing && active() && polls < INDEX_REFRESH_MAX_POLLS) {
+          await sleep(INDEX_REFRESH_POLL_MS);
           if (!active()) return latest.current;
-          if (next.id !== initialSnapshot.id || !generation(next) || !Array.isArray(next.queries?.usage?.rows))
-            throw new Error("本机数据版本不完整");
+          status = await jsonRequest("/api/v1/status");
+          const nextCheckedMs = status.checked_at ? Date.parse(status.checked_at) : NaN;
+          if (Number.isFinite(nextCheckedMs)) lastCheckedAt.current = nextCheckedMs;
+          polls++;
+        }
+        if (!active()) return latest.current;
+        if (!isScan && status.refreshing) {
+          throw new Error("本机索引刷新超时，请稍后重试");
+        }
+
+        if (status.generation !== currentGeneration.current) {
+          let next;
+          let stable = false;
+          for (let attempt = 0; attempt < 3 && !stable; attempt++) {
+            next = await jsonRequest("/api/v1/snapshot");
+            if (!active()) return latest.current;
+            if (next.id !== initialSnapshot.id || !generation(next) || !Array.isArray(next.queries?.usage?.rows))
+              throw new Error("本机数据版本不完整");
+            // The scan may start just after the status request above. Verify
+            // that the snapshot and a fresh status describe the same index
+            // before publishing it to query components.
+            const verified = await jsonRequest("/api/v1/status");
+            if (!active()) return latest.current;
+            status = verified;
+            const verifiedMs = status.checked_at ? Date.parse(status.checked_at) : NaN;
+            if (Number.isFinite(verifiedMs)) lastCheckedAt.current = verifiedMs;
+            if (!status.refreshing && generation(next) === status.generation) stable = true;
+          }
+          if (!stable) throw new Error("本机索引仍在更新，请稍后重试");
           currentGeneration.current = generation(next);
           latest.current = next;
           setSnapshot(next);
@@ -63,7 +109,8 @@ export function useLiveUsage(initialSnapshot, enabled) {
         if (!quotaBusy) pollAttempts.current = 0;
         const keepPolling = quotaBusy && pollAttempts.current < 30;
         setState({ connected: true, busy: keepPolling, quotaRefreshing: keepPolling, quotaPollingTimedOut: quotaBusy && !keepPolling,
-          error: status.refresh_error || "", failures: status.refresh_failures || {}, checkedAt: status.checked_at, providers: status.providers });
+          error: status.refresh_error || "", failures: status.refresh_failures || {}, checkedAt: status.checked_at,
+          providers: status.providers, snapshotGeneration: currentGeneration.current });
         if (keepPolling) {
           pollAttempts.current++;
           pollTimer.current = setTimeout(() => {
@@ -87,13 +134,21 @@ export function useLiveUsage(initialSnapshot, enabled) {
   useEffect(() => {
     if (!enabled) return;
     mounted.current = true;
-    void synchronize();
+    const refreshIfStale = () => {
+      if (!mounted.current || document.hidden || pending.current) return;
+      if (Date.now() - lastCheckedAt.current >= RETURN_REFRESH_MS) void synchronize("auto-scan");
+    };
+    void synchronize().then(refreshIfStale);
+    document.addEventListener("visibilitychange", refreshIfStale);
+    window.addEventListener("focus", refreshIfStale);
     return () => {
       mounted.current = false;
       revision.current++;
       pending.current = null;
       pollAttempts.current = 0;
       stopTimer();
+      document.removeEventListener("visibilitychange", refreshIfStale);
+      window.removeEventListener("focus", refreshIfStale);
     };
   }, [enabled, synchronize, stopTimer]);
 

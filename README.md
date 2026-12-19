@@ -47,7 +47,7 @@
    python3 -m backend.app --port 8765
    ```
 
-   浏览器访问 http://127.0.0.1:8765。也可双击 `start.command`。停止服务时在启动它的终端按 Ctrl+C。程序不自动开机启动。
+   浏览器访问 http://127.0.0.1:8765。也可双击 `start.command`。停止服务时在启动它的终端按 Ctrl+C。程序自身不安装开机自启；要开机自启、不依赖终端窗口，按下文“launchd 后台服务”注册。
 
 首次启动会扫描日志、创建 `var/usage.sqlite` 并构建 `web/dist`，耗时取决于日志量。启动会将本机统计快照写入被 Git 忽略的 `web/src/data.json`。不要上传该文件、`var/` 或 `web/dist/`：它们可能包含个人用量和会话信息。
 
@@ -58,6 +58,51 @@
 - 如果提示找不到 Data 构建工具，请检查上面的插件路径；若有已构建且可信的 `web/dist`，可用 `--skip-build` 启动，但全新克隆不包含构建结果。
 - 页面没有数据时，检查 `~/.codex/sessions` 是否存在日志，以及终端报错；没有本机历史或日志缺失不代表账户用量为零。
 - 运行期间不自动扫描日志；点击顶部刷新按钮或“立即同步”才读取新日志。关闭浏览器不会停止后端。
+
+### launchd 后台服务（macOS，可选）
+
+要开机自启、不依赖终端窗口，把服务注册为当前用户的 launchd 代理。程序自身不安装。定义文件是 `~/Library/LaunchAgents/cn.par73e.agent-usage.plist`，不随仓库分发；换机器时照下面的内容新建，把项目路径改成实际位置。它不直接启动 Python，而是运行仓库根目录的启动器 `Agents usage`：系统设置按“运行的文件名”列出后台项目，这个服务因此在那里显示为 `Agents usage`。
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>cn.par73e.agent-usage</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/你的用户名/项目路径/Agents-usage-4-Mac/Agents usage</string>
+		<string>--port</string>
+		<string>8777</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/你的用户名/项目路径/Agents-usage-4-Mac/var/service.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/你的用户名/项目路径/Agents-usage-4-Mac/var/service.log</string>
+</dict>
+</plist>
+```
+
+- 登录时自动启动（`RunAtLoad`）；进程退出后 launchd 会再拉起（`KeepAlive`），两次启动间隔不少于 30 秒（`ThrottleInterval`），启动反复失败时也是如此。
+- 注册并立即启动：`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/cn.par73e.agent-usage.plist`。
+- 改动生效：`launchctl kickstart -k gui/$(id -u)/cn.par73e.agent-usage`。重启时重新索引并构建页面，前端改动也要走这一步，因为页面只在启动时构建。
+- 启动器 `Agents usage` 先切到项目目录，再执行 `/usr/bin/python3 -m backend.app`，参数原样传入，所以端口只在 plist 里写一次。它的文件名就是系统设置里显示的名字。改了 plist 之后要先 bootout 再 bootstrap；2026-12-16 换成这个启动器时，紧跟在 bootout 后面的 bootstrap 报过一次 `Input/output error`（原因没有查明），几分钟后重试成功。
+- 暂时停止：`launchctl bootout gui/$(id -u)/cn.par73e.agent-usage`。定义文件还在，下次登录仍会启动；不想再自启，先 `launchctl disable gui/$(id -u)/cn.par73e.agent-usage` 再 bootout，恢复用 `launchctl enable` 加 bootstrap。
+- 启动时的索引、构建输出和报错都写在 `var/service.log`（已被 Git 忽略），不在终端里；页面提示“请检查服务终端”时看这个文件。
+- 代理没有终端的 PATH，plist 里只补了 Homebrew 的两个目录。Node、`zstd`、`agy` 都按固定位置查找，不依赖 PATH；以后新增要从 PATH 找的工具，先确认在这里找得到。
+- 端口被别的进程占着时，服务打印“端口已被使用”后退出，launchd 每 30 秒再试一次，日志里会重复这一行。
 
 ### 数据流与文件索引
 
@@ -82,7 +127,7 @@ python3 -m backend.app --port 8765
 
 后端使用 Python 3.9+ 标准库；读取 `.jsonl.zst` 存档还需要本机 `zstd` 工具（当前机器已安装）。压缩内容以流式只读方式解码，不会解压到源目录。前端已切换源码构建，依赖固定在 `web/package-lock.json`，本机已安装到 `web/node_modules`；启动时使用 Codex 附带的 Node，并自动查找已安装的 Data 构建入口构建一次页面，不再固定插件版本目录。后续日志同步不需要构建、不调用模型，也不需要打开 ChatGPT。尚未做成脱离本机开发环境的独立安装包。
 
-启动时扫描一次日志并构建页面。运行期间不会自动扫描；点击顶部刷新按钮或“立即同步”才读取新增日志、更新索引和图表。网页首次打开会读取已有快照，不触发日志扫描。关闭网页不会停止后端；按 Ctrl+C 停止服务。当前不包含开机自启或系统后台守护。
+启动时扫描一次日志并构建页面。运行期间不会自动扫描；点击顶部刷新按钮或“立即同步”才读取新增日志、更新索引和图表。网页首次打开会读取已有快照，不触发日志扫描。关闭网页不会停止后端；按 Ctrl+C 停止服务。程序自身不安装开机自启或系统后台守护，可按上文“launchd 后台服务”注册。
 
 构建页面之前，服务会先移除 `web/src`（`content` 目录除外）和 `web/docs/components` 里的 `.DS_Store`。那是 Finder 为文件夹保存的视图设置，不是页面文件；构建工具把这两个目录里的每个文件和受保护文件清单对照，会把它当成未经批准的新增文件，拒绝构建，服务也就启动不了。其他位置的 `.DS_Store` 不动，被移除的会在终端里列出。
 

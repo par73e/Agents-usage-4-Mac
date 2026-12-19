@@ -151,6 +151,41 @@ class LiveSyncTest(unittest.TestCase):
             request('/api/v1/index/refresh', b'{}', {'Origin': 'https://example.com'})
         self.assertEqual(denied.exception.code, 403)
 
+    def test_idle_refresh_triggers_only_after_max_age(self):
+        self.sync.checked_at = '2026-01-01T00:00:00+00:00'
+        self.append(usage('r2'))
+        self.sync.start_idle_refresh(max_age=0.05, check_every=0.02)
+        self.wait_for(lambda: self.engine.status['record_count'] == 2)
+        self.assertNotEqual(self.sync.checked_at, '2026-01-01T00:00:00+00:00')
+
+    def test_quiet_quota_error_preserves_clean_status_while_explicit_surfaces_it(self):
+        from backend.providers import antigravity
+        saved = [{'timestamp': '2026-12-15T08:00:00+00:00', 'timestamp_ms': 1797321600000, 'limit_id': 'gemini-weekly',
+                  'slot': 'secondary', 'window_minutes': 10080, 'window_key': 'antigravity:gemini-weekly:10080',
+                  'used_percent': 20, 'remaining_percent': 80, 'resets_at': '2026-12-20T08:00:00+00:00',
+                  'snapshot_id': 'snap-keep-1', 'plan_type': 'Gemini Models'}]
+        calls = {'n': 0}
+        def fetcher():
+            calls['n'] += 1
+            if calls['n'] == 1:
+                return saved
+            raise RuntimeError('offline timeout')
+        prov = antigravity.Provider(root=self.root / 'ag', titles=self.root / 'no.db', cli=self.root / 'cli',
+                                    database=self.root / 'ag.sqlite', quota_fetcher=fetcher)
+        prov.refresh(wait_quota=True)
+        self.assertEqual(len(prov.quota_rows), 1)
+        self.assertNotIn('quota_fetch_error', prov.status['scan'])
+        # Quiet background/auto refresh failure keeps saved snapshots and suppresses noisy error banner.
+        prov.refresh(wait_quota=False, quiet_error=True)
+        self.wait_for(lambda: not prov.quota_refreshing)
+        self.assertEqual(len(prov.quota_rows), 1)
+        self.assertNotIn('quota_fetch_error', prov.status['scan'])
+        # Explicit manual sync failure still surfaces the error honestly while keeping saved snapshots.
+        prov.refresh(wait_quota=False, quiet_error=False)
+        self.wait_for(lambda: not prov.quota_refreshing)
+        self.assertEqual(len(prov.quota_rows), 1)
+        self.assertIn('offline timeout', prov.status['scan'].get('quota_fetch_error', ''))
+
 
 if __name__ == '__main__':
     unittest.main()

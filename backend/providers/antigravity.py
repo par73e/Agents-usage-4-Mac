@@ -319,7 +319,7 @@ class Provider(LocalProvider):
         try:return self.quota_fetcher() or [],None
         except Exception as exc:return [],str(exc)[:160]
 
-    def start_quota_refresh(self):
+    def start_quota_refresh(self, quiet_error=False):
         """Kick off a coalesced background fetch so disk sync returns immediately."""
         if not callable(self.quota_fetcher):return False
         with self.lock:
@@ -328,14 +328,21 @@ class Provider(LocalProvider):
                 try:
                     fetched,error=self._fetch_quota()
                     self._save_quota(fetched)
-                    self._apply_quota(self._load_quota(),len(fetched),error)
+                    if error and quiet_error:
+                        with self.lock:
+                            error=self._quota_last_error
+                            fetched_count=self._quota_last_fetched
+                    else:
+                        fetched_count=len(fetched)
+                    self._apply_quota(self._load_quota(),fetched_count,error)
                 except Exception as exc:
-                    with self.lock:
-                        self._quota_last_error=str(exc)[:160]
-                        self._quota_last_fetched=0
-                        scan=dict(self.status.get('scan') or {})
-                        self._quota_stats(scan)
-                        self.status={**self.status,'scan':scan}
+                    if not quiet_error:
+                        with self.lock:
+                            self._quota_last_error=str(exc)[:160]
+                            self._quota_last_fetched=0
+                            scan=dict(self.status.get('scan') or {})
+                            self._quota_stats(scan)
+                            self.status={**self.status,'scan':scan}
                 finally:
                     with self.lock:
                         if self._quota_thread is threading.current_thread():
@@ -353,14 +360,16 @@ class Provider(LocalProvider):
                 raise
             return True
 
-    def scan_quota(self, stats, wait_quota=True):
+    def scan_quota(self, stats, wait_quota=True, quiet_error=False):
         if not callable(self.quota_fetcher):return self._load_quota()
         if wait_quota and self._quota_thread is None:
-            fetched,self._quota_last_error=self._fetch_quota()
+            fetched,error=self._fetch_quota()
+            if not (error and quiet_error):
+                self._quota_last_error=error
+                self._quota_last_fetched=len(fetched)
             self._save_quota(fetched)
-            self._quota_last_fetched=len(fetched)
         elif not wait_quota:
-            self.start_quota_refresh()
+            self.start_quota_refresh(quiet_error=quiet_error)
         self._quota_stats(stats)
         return self._load_quota()
 

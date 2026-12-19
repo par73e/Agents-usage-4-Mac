@@ -74,14 +74,14 @@ class LocalProvider:
     def scan(self):
         raise NotImplementedError
 
-    def scan_quota(self, stats, wait_quota=True):
+    def scan_quota(self, stats, wait_quota=True, quiet_error=False):
         return list(self.quota_rows)
 
-    def refresh(self, wait_quota=True):
+    def refresh(self, wait_quota=True, quiet_error=False):
         with self.lock:
             began=time.monotonic()
             rows,files,stats=self.scan()
-            quota_raw=self.scan_quota(stats,wait_quota=wait_quota)
+            quota_raw=self.scan_quota(stats,wait_quota=wait_quota,quiet_error=quiet_error)
             quota_rows,quota_conflicts=deduplicate_quota(quota_raw) if quota_raw else ([],0)
             self.rows=sorted(rows,key=lambda row:(row['timestamp_ms'],row['response_id']))
             self.quota_rows=quota_rows

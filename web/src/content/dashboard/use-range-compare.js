@@ -6,13 +6,17 @@ import { PROVIDERS, providerIndexes } from "./providers.js";
 import { previousRange } from "./range-compare.js";
 
 // The count of the range just before the selected one, on the same sessions.
-export function usePreviousPeriod({ provider, generation, applied, includeCompaction, selection, reconcile, refreshKey }) {
+export function usePreviousPeriod({ provider, generation, applied, includeCompaction, selection, reconcile, refreshKey, ready = true }) {
   const [state, setState] = useState({ status: "idle" });
   const request = useRef(0);
   const before = previousRange(applied);
   const key = JSON.stringify([provider.key, generation, before.start, before.end, applied.timezone, includeCompaction, selection, refreshKey]);
   useEffect(() => {
     const current = ++request.current;
+    if (!ready) {
+      setState({ status: "idle" });
+      return () => { request.current++; };
+    }
     setState({ status: "loading", ...before });
     post("/api/v1/query", { provider: provider.key, generation, start: before.start, end: before.end, timezone: applied.timezone,
       granularity: "day", include_compaction: includeCompaction, sessions: selection })
@@ -27,7 +31,7 @@ export function usePreviousPeriod({ provider, generation, applied, includeCompac
         if (request.current === current) setState({ status: "error", ...before });
       });
     return () => { request.current++; };
-  }, [key]);
+  }, [key, ready]);
   return state;
 }
 
@@ -35,13 +39,17 @@ export function usePreviousPeriod({ provider, generation, applied, includeCompac
 // between agents and are each agent's own choice, so the ranking stays with
 // time. The result is small: a name, a count of tokens and a count of
 // responses for each model.
-export function useAgentModels({ applied, indexes, reconcile, refreshKey, codexCompaction }) {
+export function useAgentModels({ applied, indexes, reconcile, refreshKey, codexCompaction, ready = true }) {
   const [state, setState] = useState({ status: "loading", by: {} });
   const request = useRef(0);
   const key = JSON.stringify([applied.start, applied.end, applied.timezone, refreshKey, codexCompaction, ...PROVIDERS.map(provider => indexes[provider.key]?.generation ?? null)]);
   const ask = useRef(reconcile); ask.current = reconcile;
   useEffect(() => {
     const current = ++request.current;
+    if (!ready) {
+      setState({ status: "idle", by: {} });
+      return () => { request.current++; };
+    }
     setState(previous => ({ status: "loading", by: previous.by }));
     (async () => {
       const entries = await Promise.all(PROVIDERS.map(async provider => {
@@ -62,6 +70,6 @@ export function useAgentModels({ applied, indexes, reconcile, refreshKey, codexC
       if (request.current === current) setState({ status: "ready", by: Object.fromEntries(entries) });
     })();
     return () => { request.current++; };
-  }, [key]);
+  }, [key, ready]);
   return state;
 }

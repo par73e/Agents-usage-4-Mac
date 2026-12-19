@@ -9,7 +9,7 @@ const saved = { start:'2026-10-23T01:37', end:'2026-10-26T12:04', timezone:'Asia
 const plain = value => String(value ?? 0);
 
 test('each platform names its own queries, noun and copy', () => {
-  assert.deepEqual(PROVIDERS.map(provider => provider.key), ['codex', 'claude', 'antigravity']);
+  assert.deepEqual(PROVIDERS.map(provider => provider.key), ['codex', 'antigravity', 'claude']);
   assert.deepEqual(new Set(PROVIDERS.map(provider => provider.usageQuery)), new Set(['usage', 'claude_usage', 'antigravity_usage']));
   for (const provider of PROVIDERS) {
     assert.ok(isProvider(provider.key));
@@ -181,11 +181,11 @@ test('a range applied to every platform changes only the range of the others',()
   const own={ applied:saved, followNow:false, relativeKey:null, granularity:'1h', mode:'composition', axis:'independent', includeCompaction:false, selection:{ mode:'explicit', ids:['s1','s2'] } };
   const others=rangeForOthers('codex',range,false,null,key=>key==='claude'?JSON.stringify(own):null);
   // The source the change was made on is not among them; the order follows the platform list.
-  assert.deepEqual(others.map(other=>other.key),['claude','antigravity']);
-  // A source that was used before keeps everything except the range.
-  assert.deepEqual(JSON.parse(JSON.stringify(others[0].view)),{...own,applied:range});
+  assert.deepEqual(others.map(other=>other.key),['antigravity','claude']);
   // A source never opened receives the range alone, so its first visit still starts from the last used settings.
-  assert.deepEqual(JSON.parse(JSON.stringify(others[1].view)),{applied:range,followNow:false,relativeKey:null});
+  assert.deepEqual(JSON.parse(JSON.stringify(others[0].view)),{applied:range,followNow:false,relativeKey:null});
+  // A source that was used before keeps everything except the range.
+  assert.deepEqual(JSON.parse(JSON.stringify(others[1].view)),{...own,applied:range});
   // A damaged saved view is not allowed to leak into the result.
   assert.deepEqual(JSON.parse(JSON.stringify(rangeForOthers('antigravity',range,false,null,()=>'{broken')[0].view)),{applied:range,followNow:false,relativeKey:null});
 });
