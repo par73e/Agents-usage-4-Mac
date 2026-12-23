@@ -138,7 +138,7 @@ export function useLiveUsage(initialSnapshot, enabled) {
       if (!mounted.current || document.hidden || pending.current) return;
       if (Date.now() - lastCheckedAt.current >= RETURN_REFRESH_MS) void synchronize("auto-scan");
     };
-    void synchronize().then(refreshIfStale);
+    void synchronize().then(() => { if (lastCheckedAt.current > 0) refreshIfStale(); });
     document.addEventListener("visibilitychange", refreshIfStale);
     window.addEventListener("focus", refreshIfStale);
     return () => {

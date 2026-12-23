@@ -131,8 +131,13 @@ export function quotaChartOrder(windows) {
 // logs answer instead.
 export function accountSummary(accounts, end, now) {
   if (!accounts?.length || end < now - 15 * 60_000) return null;
-  const read = Math.max(...accounts.flatMap(group => group.windows.map(window => quotaLatest(window).timestamp_ms)));
-  return read >= now - 86_400_000 ? accounts : null;
+  const populated = accounts.map(group => ({ ...group, windows: (group.windows || []).filter(window => Number.isFinite(quotaLatest(window)?.timestamp_ms)) }))
+    .filter(group => group.windows.length > 0);
+  if (!populated.length) return null;
+  const read = Math.max(...populated.flatMap(group => group.windows.map(window => quotaLatest(window).timestamp_ms)));
+  if (read < now - 86_400_000) return null;
+  return populated.length === accounts.length && populated.every((group, i) => group.windows.length === accounts[i].windows.length)
+    ? accounts : populated;
 }
 // How long ago Magpie read a balance, once that is longer than a gap: it reads
 // in spells of about a minute. Under that, the time beside it is enough.

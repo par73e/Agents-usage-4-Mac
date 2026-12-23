@@ -61,6 +61,7 @@ function modelComposition(model) {
 
 export function buildChartView(result, zoom, limit = MAX_PLOT_BUCKETS, rangeCache) {
   if (!result) return null;
+  if (!result.bins?.length) return { ...result, bins: [], models: [], total_buckets: [], overviewStride: 1, rangeCache: rangeCache ?? fullRangeCache(result.models || []) };
   const start = Math.max(0, Math.min(result.bins.length - 1, zoom[0]));
   const end = Math.max(start, Math.min(result.bins.length - 1, zoom[1]));
   const count = end - start + 1;

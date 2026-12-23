@@ -4,10 +4,12 @@ from collections import Counter
 from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
 import bisect
+import gc
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import sys
 import threading
 import time
 from .legacy_reader import parse_minute, parse_record, parse_zone, index_coverage
@@ -17,6 +19,28 @@ from .legacy_intervals import snapshot as legacy_snapshot, build_intervals, allo
 
 UTC=timezone.utc
 FIELDS=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens']
+_INTERN_KEYS=('model','effort','kind','project','title','thread_id','plan_type','limit_id','slot','window_key')
+
+def _intern_rows(rows):
+    intern=sys.intern
+    for row in rows:
+        for key in _INTERN_KEYS:
+            val=row.get(key)
+            if type(val) is str:
+                row[key]=intern(val)
+
+def _hash_json(payload):
+    digest=hashlib.sha256()
+    for chunk in json.JSONEncoder(sort_keys=True).iterencode(payload):
+        digest.update(chunk.encode())
+    return digest.hexdigest()[:16]
+
+def _file_sig(path):
+    try:
+        st=path.stat()
+        return (st.st_ino,st.st_size,st.st_mtime_ns)
+    except OSError:
+        return None
 # Every write to the index takes its turn, whichever source it is for. SQLite
 # answers a connection that holds a read lock and asks for a write lock with
 # ``database is locked`` at once while another connection waits to commit,
@@ -137,6 +161,7 @@ class Engine:
         self.root=root.expanduser().resolve(); self.database=database
         database.parent.mkdir(parents=True,exist_ok=True)
         self.lock=threading.RLock(); self.rows=[]; self.quota_rows=[]; self.legacy_rows=[]; self.status=initial_status(self); self.generation=''
+        self._meta_sig=None
         with INDEX_WRITERS, closing(self.connect()) as c, c:
             c.executescript('''CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,inode TEXT,size INTEGER,mtime INTEGER,prefix TEXT,checkpoint TEXT,offset INTEGER,state TEXT);
             CREATE TABLE IF NOT EXISTS occurrences(file TEXT,response TEXT,data TEXT,PRIMARY KEY(file,response));
@@ -309,6 +334,22 @@ class Engine:
                     except OSError:
                         c.execute('ROLLBACK TO read_rollout');c.execute('RELEASE read_rollout')
                         stats['unreadable_files']+=1
+                meta_sig=(
+                    _file_sig(self.root/'state_5.sqlite'),
+                    _file_sig(self.root/'state_5.sqlite-wal'),
+                    _file_sig(self.root/'session_index.jsonl'),
+                    bool(zstd_executable()),
+                )
+                if (self.generation and stats['removed_files']==0 and stats['unreadable_files']==0
+                        and stats['unchanged_files']==len(paths) and self._meta_sig==meta_sig):
+                    if 'invalid_records' in self.status.get('scan',{}):
+                        stats['invalid_records']=self.status['scan']['invalid_records']
+                    updated=self.status.copy()
+                    updated['updated_at']=datetime.now(UTC).isoformat()
+                    updated['scan']=dict(stats)
+                    updated['scan_seconds']=round(time.monotonic()-began,3)
+                    self.status=updated
+                    return updated.copy()
                 allrows=[json.loads(r[0]) for r in c.execute('SELECT data FROM occurrences')]
                 legacy_points=[json.loads(r[0]) for r in c.execute('SELECT data FROM legacy_snapshots')]
                 quota_rows,quota_conflicts=deduplicate_quota([json.loads(r[0]) for r in c.execute('SELECT data FROM quota_occurrences')])
@@ -374,7 +415,9 @@ class Engine:
                 meta=titles.get(row['thread_id'],{'title':'会话 '+row['thread_id'][-8:],'kind':'会话'})
                 row['title']=meta['title'];row['kind']=meta['kind']
                 if meta.get('project'):row['project']=meta['project']
-            generation='v-'+hashlib.sha256(json.dumps([rows,quota_rows,legacy_rows],sort_keys=True).encode()).hexdigest()[:16]
+            _intern_rows(rows); _intern_rows(legacy_rows); _intern_rows(quota_rows)
+            del allrows, legacy_points, dedup, file_states
+            generation='v-'+_hash_json([rows,quota_rows,legacy_rows])
             status={'generation':generation,'updated_at':datetime.now(UTC).isoformat(),'record_count':len(rows),'file_count':len(paths),'first':rows[0]['timestamp'] if rows else None,'latest':rows[-1]['timestamp'] if rows else None,'conflicting_responses':len(conflicts),'unknown_model':sum(r['model']=='unknown' for r in rows),'unknown_effort':sum(r['effort']=='unknown' for r in rows),'index_coverage':index_coverage(self.root),'scan':dict(stats),'scan_seconds':round(time.monotonic()-began,3)}
             # Identity the page reads to label this source and decide which controls apply.
             status.update(provider=self.key,session_kind=self.session_kind,capabilities=list(self.capabilities))
@@ -386,7 +429,9 @@ class Engine:
                                legacy_first=min((s['legacy_first'] for s in legacy_only if s.get('legacy_first')),default=None),
                                legacy_latest=max((s['legacy_latest'] for s in legacy_only if s.get('legacy_latest')),default=None))
             self.rows,self.quota_rows,self.legacy_rows=rows,quota_rows,legacy_rows
-            self.generation,self.status=generation,status
+            title_meta_complete=stats['title_index_unavailable']==0 and (not (self.root/'state_5.sqlite').is_file() or bool(status['index_coverage'].get('available')))
+            self.generation,self.status,self._meta_sig=generation,status,(meta_sig if title_meta_complete else None)
+            gc.collect()
             return status.copy()
 
     def snapshot(self):

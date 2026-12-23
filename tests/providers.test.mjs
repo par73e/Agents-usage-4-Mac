@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PROVIDERS, providerByKey, isProvider, parseStored, validSelection, recordsEffort, initialView, providerIndexes, hasNoRecords, withLiveQuotaDiagnostics, quotaAvailable, compactionAvailable,
+import { PROVIDERS, providerByKey, isProvider, parseStored, validSelection, recordsEffort, initialView, providerIndexes, hasNoRecords, withLiveQuotaDiagnostics, isLiveIndexReady, quotaAvailable, compactionAvailable,
   coverageNotes, spanLabel, sessionMeta, searchableText, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText } from '../web/src/content/dashboard/providers.js';
 import { rangeError } from '../web/src/content/dashboard/date-range.js';
 
@@ -237,4 +237,15 @@ test('live quota diagnostics update and clear independently of the reviewed gene
   assert.deepEqual(cleared.scan,{cli_tasks:2,quota_pending_count:0});
   assert.equal(cleared.generation,'a1');
   assert.deepEqual(snapshot.scan,{cli_tasks:2});
+});
+
+test('isLiveIndexReady tracks connection, quotaRefreshing, and snapshotGeneration catch-up',()=>{
+  assert.equal(isLiveIndexReady(null, 'g1'), true);
+  assert.equal(isLiveIndexReady({ connected: false, busy: true, quotaRefreshing: false, snapshotGeneration: null }, 'g1'), false);
+  // While disk scan is busy, not ready; once only background quotaRefreshing remains, ready.
+  assert.equal(isLiveIndexReady({ connected: true, busy: true, quotaRefreshing: false, snapshotGeneration: 'g1' }, 'g1'), false);
+  assert.equal(isLiveIndexReady({ connected: true, busy: true, quotaRefreshing: true, snapshotGeneration: 'g1' }, 'g1'), true);
+  // Render #1 before DataAppRuntime propagates the new snapshot: not ready; Render #2 after catch-up: ready.
+  assert.equal(isLiveIndexReady({ connected: true, busy: false, quotaRefreshing: false, snapshotGeneration: 'g2' }, 'g1'), false);
+  assert.equal(isLiveIndexReady({ connected: true, busy: false, quotaRefreshing: false, snapshotGeneration: 'g2' }, 'g2'), true);
 });

@@ -44,7 +44,7 @@ export function ModelRanking({ state, provider, merge, onMergeChange, currentMod
         const current = agent.key === provider.key;
         const body = <><i className={`usage-agent-${agent.key}`} aria-hidden="true" /><span>{agent.label}</span>
           {entryOf(agent)?.status === "ready" ? <><strong title={exact(totals[agent.key])}>{short(totals[agent.key])}</strong><span>{percent(totals[agent.key], agentWhole) ?? "0.0"}%</span></>
-            : <span className={entryOf(agent)?.status === "error" ? "usage-stat-quiet is-error" : "usage-stat-quiet"}>{entryOf(agent)?.status === "empty" ? "没有记录" : "未读到"}</span>}</>;
+            : <span className={entryOf(agent)?.status === "error" ? "usage-stat-quiet is-error" : "usage-stat-quiet"}>{entryOf(agent)?.status === "empty" ? "没有记录" : !entryOf(agent) || entryOf(agent).status === "loading" ? "读取中…" : "未读到"}</span>}</>;
         return <li key={agent.key}>{!current && onSelectProvider
           ? <button type="button" className="usage-agent-switch" title={`切换到 ${agent.label} 查看详细图表`} onClick={() => onSelectProvider(agent.key)}>{body}</button>
           : <span className={current ? "usage-agent-current" : undefined}>{body}</span>}</li>;

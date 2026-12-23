@@ -8,14 +8,14 @@ import { formatTime, rangeLabel } from "./time-format.js";
 import { UsageTable } from "./UsageTable.jsx";
 import { periodLabels } from "./time-ticks.js";
 
-function LegacyTable({ result, queryId }) {
+function LegacyTable({ result, queryId, legacyRows }) {
   const rows = useMemo(() => result.legacy_intervals.map(row => ({
     interval_id: row.interval_id, session: row.title,
     period: `${row.start_unknown ? "起点未知" : formatTime(row.start, result.timezone, true)} ～ ${formatTime(row.end, result.timezone, true)}`,
     observed_tokens: row.total_tokens, selected_tokens: row.selected_tokens,
     note: [row.counter_reset ? "累计重置后的区间估算" : row.start_unknown ? "起点未知，按观测时段归入" : "区间估算，非精确时间点", ...(row.coarse_timestamp ? ["同一时间多读数，取最大值"] : [])].join(" · "),
   })), [result.legacy_intervals, result.timezone]);
-  return <DataComponent id="legacy-interval-table" queryId={queryId} title="旧日志观测区间" kind="table" displayRows={rows} sourceRows={result.legacyEvidenceRows}
+  return <DataComponent id="legacy-interval-table" queryId={queryId} title="旧日志观测区间" kind="table" displayRows={rows} sourceRows={legacyRows}
     description="覆盖顶部所选时间与会话，不随图表缩放裁剪；区间总量来自累计快照差值，所选范围部分按时长分摊。">
     <DataTable rows={rows} columns={[{ field: "session", label: "会话" }, { field: "period", label: "原始观测区间" }, { field: "observed_tokens", label: "原区间 Token" }, { field: "selected_tokens", label: "所选范围估算 Token" }, { field: "note", label: "精度说明" }]}
       caption="旧日志用量观测区间，覆盖所选日期及会话" rowKey="interval_id" />
@@ -24,7 +24,7 @@ function LegacyTable({ result, queryId }) {
 
 // Usage of all models together over the visible buckets. Its evidence is the
 // selected source's own rows; only Codex adds the pre-response history.
-export const TotalUsageChart = React.memo(function TotalUsageChart({ result, quiet, mode, provider, comparison, onTrimRange }) {
+export const TotalUsageChart = React.memo(function TotalUsageChart({ result, quiet, mode, provider, comparison, onTrimRange, usageRows = result.evidenceRows || [], legacyRows = result.legacyEvidenceRows || [] }) {
   const [tableOpen, setTableOpen] = useState(false), [legacyOpen, setLegacyOpen] = useState(false);
   const { efforts, buckets, series } = useMemo(() => totalBreakdown(result, mode), [result, mode]);
   const periods = useMemo(() => periodLabels(result.bins, result.timezone), [result.bins, result.timezone]);
@@ -40,9 +40,9 @@ export const TotalUsageChart = React.memo(function TotalUsageChart({ result, qui
   const sourceRowsByQuery = useMemo(() => {
     const ids = new Set(result.models.flatMap(model => model.response_ids));
     const intervals = new Set(result.legacy_intervals.map(row => row.interval_id));
-    return { [provider.usageQuery]: result.evidenceRows.filter(row => ids.has(row.response_id)),
-      ...(hasLegacy ? { [provider.legacyQuery]: result.legacyEvidenceRows.filter(row => intervals.has(row.interval_id)) } : {}) };
-  }, [provider, hasLegacy, result.models, result.evidenceRows, result.legacy_intervals, result.legacyEvidenceRows]);
+    return { [provider.usageQuery]: usageRows.filter(row => ids.has(row.response_id)),
+      ...(hasLegacy ? { [provider.legacyQuery]: legacyRows.filter(row => intervals.has(row.interval_id)) } : {}) };
+  }, [provider, hasLegacy, result.models, usageRows, result.legacy_intervals, legacyRows]);
   const noun = provider.noun;
   const total = result.totals.total_tokens, responses = result.response_count, estimated = result.totals.estimated_tokens || 0;
   const measured = result.totals.recorded_tokens || 0;
@@ -91,6 +91,6 @@ export const TotalUsageChart = React.memo(function TotalUsageChart({ result, qui
       </details>
     </EvidenceChart>
     {result.legacy_intervals.length > 0 && <details className="usage-total-detail usage-legacy-detail" onToggle={event => setLegacyOpen(event.currentTarget.open)}><summary>查看旧日志观测区间 · {exact(result.legacy_intervals.length)} 条</summary>
-      {legacyOpen && <LegacyTable result={result} queryId={provider.legacyQuery} />}</details>}
+      {legacyOpen && <LegacyTable result={result} queryId={provider.legacyQuery} legacyRows={legacyRows} />}</details>}
   </section>;
 });

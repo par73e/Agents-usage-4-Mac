@@ -151,13 +151,6 @@ class LiveSyncTest(unittest.TestCase):
             request('/api/v1/index/refresh', b'{}', {'Origin': 'https://example.com'})
         self.assertEqual(denied.exception.code, 403)
 
-    def test_idle_refresh_triggers_only_after_max_age(self):
-        self.sync.checked_at = '2026-01-01T00:00:00+00:00'
-        self.append(usage('r2'))
-        self.sync.start_idle_refresh(max_age=0.05, check_every=0.02)
-        self.wait_for(lambda: self.engine.status['record_count'] == 2)
-        self.assertNotEqual(self.sync.checked_at, '2026-01-01T00:00:00+00:00')
-
     def test_quiet_quota_error_preserves_clean_status_while_explicit_surfaces_it(self):
         from backend.providers import antigravity
         saved = [{'timestamp': '2026-12-15T08:00:00+00:00', 'timestamp_ms': 1797321600000, 'limit_id': 'gemini-weekly',

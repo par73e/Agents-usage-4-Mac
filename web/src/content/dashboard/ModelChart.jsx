@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { barChartSpec, EvidenceChart, InfoTooltip, SortableItem } from "../../data-app-public.jsx";
 import { tokenSeries, cacheHitRate, cacheHitTooltipFields, orderedTooltipSeries, visibleShare } from "./token-series.js";
 import { isUnknownModel, splitModelName, modelId } from "./models.js";
@@ -29,7 +29,7 @@ function NameNote({ group, merge }) {
 // this model, or for every way of writing its name when those are merged.
 export const ModelChart = React.memo(function ModelChart({ group, result, provider, mode, axis, compact, merge, usageRows, ...sortableProps }) {
   const series = tokenSeries(mode, group.efforts, group.buckets);
-  const periods = periodLabels(result.bins, result.timezone);
+  const periods = useMemo(() => periodLabels(result.bins, result.timezone), [result.bins, result.timezone]);
   const rows = group.buckets.map((bucket, index) => {
     const bin = result.bins[index];
     const data = { period: periods[index], range: rangeLabel(bin, result.timezone), start: bin.start, end: bin.end, total: bucket.responses ? bucket.tokens : null, responses: bucket.responses || null };
@@ -49,7 +49,10 @@ export const ModelChart = React.memo(function ModelChart({ group, result, provid
     domain: [0, roundCeiling(axis === "independent" || !shared ? Math.max(1, tallest) : result.scale)], grid: true, barCategoryGap: "25%", style: { thickness: 25, radius: 3 },
     series: series.map(s => ({ ...s, stackId: "tokens" })), labels: { value: false }, format: { maximumFractionDigits: 0 },
     tooltipFields: [{ key: "total", label: "总用量 Token", color: "var(--secondary)" }, ...cacheHitTooltipFields(mode), ...orderedTooltipSeries(mode, series), { key: "responses", label: provider.countLabel, color: "var(--secondary)" }] });
-  const ids = new Set(group.response_ids), sourceRows = usageRows.filter(row => ids.has(row.response_id));
+  const sourceRows = useMemo(() => {
+    const ids = new Set(group.response_ids);
+    return usageRows.filter(row => ids.has(row.response_id));
+  }, [group.response_ids, usageRows]);
   const id = modelId(group.key);
   return <SortableItem {...sortableProps} id={id} label={group.title} kind="chart" className="usage-model-item">
     <EvidenceChart id={id} queryId={provider.usageQuery} title={group.title} rows={rows} sourceRows={sourceRows} spec={spec} variant="card" height={compact ? 168 : 261} className="usage-model-card"

@@ -205,3 +205,12 @@ export function emptyResult({ provider, selection, legacyOnly }) {
   if (legacyOnly) return { title: "这个区间没有可归属模型的逐响应明细", body: "旧日志的区间估算已显示在上方合计图；原始观测区间可展开查看。" };
   return { title: "这个区间没有匹配记录", body: "尝试调整时间范围，再应用查询。" };
 }
+
+// True once useLiveUsage has connected, finished any non-quota index scan, and
+// DataAppRuntime has propagated the matching snapshot generation into queries.
+export function isLiveIndexReady(localRefresh, snapshotGeneration) {
+  if (!localRefresh) return true;
+  return Boolean(localRefresh.connected)
+    && (!localRefresh.busy || Boolean(localRefresh.quotaRefreshing))
+    && (!localRefresh.snapshotGeneration || localRefresh.snapshotGeneration === snapshotGeneration);
+}

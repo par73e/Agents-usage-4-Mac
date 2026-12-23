@@ -79,3 +79,7 @@ test('all-model overview conserves exact and interval-estimated token sums',()=>
   assert.equal(view.total_buckets.length,view.bins.length);
   const zoomed=buildChartView(source,[20,22]);assert.equal(zoomed.total_buckets.length,3);assert.equal(zoomed.total_buckets[0].tokens,40);
 });
+test('buildChartView handles empty bins without throwing',()=>{
+  const view=buildChartView({timezone:'UTC',bins:[],models:[],total_buckets:[]},[0,0]);
+  assert.deepEqual(view.bins,[]);assert.equal(view.overviewStride,1);
+});

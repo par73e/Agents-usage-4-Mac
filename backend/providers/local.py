@@ -3,18 +3,23 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import sys
 import threading
 import time
 from ..engine import initial_status, query_usage
 from ..quota import deduplicate_quota
 
 UTC=timezone.utc
+_INTERN_KEYS=('model','effort','kind','project','title','thread_id','plan_type','limit_id','slot','window_key')
 
 
 def generation_of(key,rows,quota_rows=None):
     """Content identity of a row set; an unchanged source keeps its value."""
     payload=[rows,quota_rows] if quota_rows else rows
-    return f'{key}-'+hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()[:16]
+    digest=hashlib.sha256()
+    for chunk in json.JSONEncoder(sort_keys=True).iterencode(payload):
+        digest.update(chunk.encode())
+    return f'{key}-'+digest.hexdigest()[:16]
 
 
 def count(value):
@@ -85,6 +90,13 @@ class LocalProvider:
             quota_rows,quota_conflicts=deduplicate_quota(quota_raw) if quota_raw else ([],0)
             self.rows=sorted(rows,key=lambda row:(row['timestamp_ms'],row['response_id']))
             self.quota_rows=quota_rows
+            intern=sys.intern
+            for collection in (self.rows,self.quota_rows):
+                for row in collection:
+                    for field in _INTERN_KEYS:
+                        val=row.get(field)
+                        if type(val) is str:
+                            row[field]=intern(val)
             self.generation=generation_of(self.key,self.rows,self.quota_rows)
             self.status={'generation':self.generation,'provider':self.key,'updated_at':datetime.now(UTC).isoformat(),
                          'record_count':len(self.rows),'file_count':files,

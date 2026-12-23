@@ -61,10 +61,6 @@ class ProviderRegistry:
         return statuses
 
     @property
-    def quota_refreshing(self):
-        return any(getattr(engine,'quota_refreshing',False) for engine in self.engines.values())
-
-    @property
     def generation(self):
         return self.status['generation']
 

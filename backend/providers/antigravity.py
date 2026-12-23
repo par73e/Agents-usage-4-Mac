@@ -243,6 +243,7 @@ class Provider(LocalProvider):
         self._quota_pending={}
         self._quota_store_error=None
         self._quota_thread=None
+        self._quota_quiet=False
         self.quota_refreshing=False
         self._quota_last_error=None
         self._quota_last_fetched=0
@@ -260,7 +261,7 @@ class Provider(LocalProvider):
             except (sqlite3.Error,ValueError):pass
         with self.lock:
             if stored is None:
-                rows=dict(self._quota_memory)
+                rows=dict(self._quota_pending if self.database else self._quota_memory)
                 stored=self.quota_rows
             else:
                 rows=dict(self._quota_pending)
@@ -271,8 +272,9 @@ class Provider(LocalProvider):
     def _save_quota(self, rows):
         with self.lock:
             additions={row['snapshot_id']:row for row in rows}
-            self._quota_memory.update(additions)
-            if not self.database:return
+            if not self.database:
+                self._quota_memory.update(additions)
+                return
             self._quota_pending.update(additions)
             pending=dict(self._quota_pending)
         if not pending:return
@@ -323,21 +325,26 @@ class Provider(LocalProvider):
         """Kick off a coalesced background fetch so disk sync returns immediately."""
         if not callable(self.quota_fetcher):return False
         with self.lock:
-            if self._quota_thread is not None:return True
+            if self._quota_thread is not None:
+                if not quiet_error:
+                    self._quota_quiet=False
+                return True
+            self._quota_quiet=bool(quiet_error)
             def worker():
                 try:
                     fetched,error=self._fetch_quota()
                     self._save_quota(fetched)
-                    if error and quiet_error:
-                        with self.lock:
+                    with self.lock:
+                        quiet=self._quota_quiet
+                        if error and quiet:
                             error=self._quota_last_error
                             fetched_count=self._quota_last_fetched
-                    else:
-                        fetched_count=len(fetched)
+                        else:
+                            fetched_count=len(fetched)
                     self._apply_quota(self._load_quota(),fetched_count,error)
                 except Exception as exc:
-                    if not quiet_error:
-                        with self.lock:
+                    with self.lock:
+                        if not self._quota_quiet:
                             self._quota_last_error=str(exc)[:160]
                             self._quota_last_fetched=0
                             scan=dict(self.status.get('scan') or {})
@@ -347,6 +354,7 @@ class Provider(LocalProvider):
                     with self.lock:
                         if self._quota_thread is threading.current_thread():
                             self._quota_thread=None
+                            self._quota_quiet=False
                             self.quota_refreshing=False
                             self.status={**self.status,'quota_refreshing':False}
             self._quota_thread=threading.Thread(target=worker,name='antigravity-quota-sync',daemon=True)
@@ -466,12 +474,13 @@ class Provider(LocalProvider):
                 if not isinstance(item,dict) or item.get('source')=='SYSTEM':continue
                 given=item.get('input_tokens')
                 if isinstance(given,bool) or not isinstance(given,int):continue
-                try:instant=datetime.fromisoformat(str(item.get('created_at')).replace('Z','+00:00'))
-                except ValueError:continue
+                try:
+                    instant=datetime.fromisoformat(str(item.get('created_at')).replace('Z','+00:00'))
+                    instant=instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
+                except (ValueError,OverflowError):continue
                 rest=(item.get('cache_read_tokens'),item.get('output_tokens'))
                 plain=count(given);read,output=(count(value) for value in rest);total=plain+read+output
                 if total<=0:continue
-                instant=instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
                 step=item.get('step_index')
                 # A step holds one response, so the step number tells responses apart. Without one, time and numbers do.
                 identifier=f'{thread}:{step}' if isinstance(step,int) and not isinstance(step,bool) else f'{thread}:{instant.isoformat()}:{plain}:{read}:{output}'
@@ -485,7 +494,7 @@ class Provider(LocalProvider):
         return {'rows':list(rows.values()),'partial':sorted(partial)}
 
     def _read(self,path):
-        data=json.loads(path.read_text())
+        data=json.loads(path.read_text(encoding='utf-8'))
         records=data.get('records') if isinstance(data,dict) else None
         if not isinstance(records,list):return None  # e.g. backfill-v1.json is sync state, not a ledger
         account=data.get('account')

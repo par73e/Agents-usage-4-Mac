@@ -57,7 +57,7 @@ class Provider(LocalProvider):
     def _read(self,path):
         """Usage rows of one transcript with its title and project; message text is dropped here."""
         rows={};titles={};project=None
-        with path.open(errors='replace') as stream:
+        with path.open(encoding='utf-8',errors='replace') as stream:
             for line in stream:
                 try:event=json.loads(line)
                 except ValueError:continue  # an appended line may still be incomplete

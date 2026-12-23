@@ -9,11 +9,12 @@ import { previousRange } from "./range-compare.js";
 export function usePreviousPeriod({ provider, generation, applied, includeCompaction, selection, reconcile, refreshKey, ready = true }) {
   const [state, setState] = useState({ status: "idle" });
   const request = useRef(0);
+  const ask = useRef(reconcile); ask.current = reconcile;
   const before = previousRange(applied);
   const key = JSON.stringify([provider.key, generation, before.start, before.end, applied.timezone, includeCompaction, selection, refreshKey]);
   useEffect(() => {
     const current = ++request.current;
-    if (!ready) {
+    if (!ready || !generation) {
       setState({ status: "idle" });
       return () => { request.current++; };
     }
@@ -23,8 +24,8 @@ export function usePreviousPeriod({ provider, generation, applied, includeCompac
       .then(data => { if (request.current === current) setState({ status: "ready", ...before, tokens: data.totals.total_tokens }); })
       .catch(async error => {
         // A changed index is read again once; a newer one asks again by itself.
-        if (String(error.message).includes("重新载入") && reconcile) {
-          const next = await reconcile();
+        if (String(error.message).includes("重新载入") && ask.current) {
+          const next = await ask.current();
           if (request.current !== current) return;
           if (next && providerIndexes(next.queries)[provider.key]?.generation !== generation) return;
         }

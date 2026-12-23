@@ -27,8 +27,9 @@ export function useEndpointDrag({ root, open, range, onPreview, onEdit, onMonth 
     gesture.current = current;
     hold.current = setTimeout(() => {
       if (gesture.current !== current) return;
+      try { root.current?.setPointerCapture?.(current.id); }
+      catch { release(); unblockClick(); return; }
       current.phase = "dragging"; blockedClick.current = true;
-      root.current?.setPointerCapture?.(current.id);
       latest.current.onEdit(index);
       setDrag({ active: true, index, text: `正在拖动${index ? "结束" : "开始"}时间 · ${displayMinute(current.base[index])}` });
     }, 100);

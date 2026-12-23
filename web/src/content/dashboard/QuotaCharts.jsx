@@ -10,8 +10,10 @@ import "./quota.css";
 const TOP = 18, DAY = 86400000;
 const number = new Intl.NumberFormat("zh-CN");
 function dateLabel(value, timezone, seconds = false) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "—";
   return new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}), hourCycle: "h23" }).format(new Date(value));
+    hour: "2-digit", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}), hourCycle: "h23" }).format(date);
 }
 function SnapshotTooltip({ point, timezone }) {
   return <ChartTooltip active label={dateLabel(point.timestamp, timezone, true)} details={[
@@ -73,7 +75,7 @@ function QuotaWindow({ window, result, zoom, sourceRows, threshold, showGapBackg
   }
   const latest = view.points.at(-1);
   const ids = new Set([...view.points, view.context].filter(Boolean).map(p => p.snapshot_id));
-  const evidence = sourceRows.filter(p => ids.has(p.snapshot_id));
+  const evidence = account ? [] : sourceRows.filter(p => ids.has(p.snapshot_id));
   const id = `quota-${window.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   const clipId = `${id}-clip`;
   // A latest record a day old or more, on a chart that reaches into the present,
@@ -191,7 +193,7 @@ function QuotaAccounts({ result, windows, accounts, accountError, sourceRows, pr
   const subject = isAg ? "模型组" : byAccount ? "账户" : "套餐";
   const groups = useMemo(() => byAccount ? accounts : quotaAccounts(windows), [byAccount, accounts, windows]);
   const zone = result.timezone;
-  const rows = useMemo(() => groups.flatMap(group => group.windows.map((window, index) => ({ group, window, index, point: quotaLatest(window) }))), [groups]);
+  const rows = useMemo(() => groups.flatMap(group => (group.windows || []).map((window, index) => ({ group, window, index, point: quotaLatest(window) })).filter(row => row.point)), [groups]);
   const points = useMemo(() => rows.map(row => row.point), [rows]);
   const end = Date.parse(result.end);
   const now = useQuotaClock(points, rows, isAg, end, quotaRefreshing, onRefreshQuota);
@@ -328,7 +330,7 @@ export function QuotaCharts({ result, zoom, sourceRows, fullRange, onShowRecorde
           </div>}
           {charts.length > 1 && <div className="usage-quota-detail-tools"><Switch label="紧凑显示" checked={compactCharts} onChange={setCompactCharts} size="compact" /></div>}
         </div>}
-        {visibleCharts.length > 0 && <div className={`usage-quota-detail-list${compactCharts && visibleCharts.length > 1 ? " is-compact" : ""}`}>{visibleCharts.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={result.quota.gap_threshold_ms}
+        {visibleCharts.length > 0 && <div className={`usage-quota-detail-list${compactCharts && visibleCharts.length > 1 ? " is-compact" : ""}`}>{visibleCharts.map(window => <QuotaWindow key={window.key} window={window} result={result} zoom={zoom} sourceRows={sourceRows} threshold={result.quota?.gap_threshold_ms ?? 15 * 60_000}
           showGapBackground={showGapBackground} onGapBackgroundChange={setShowGapBackground} fullRange={fullRange} onShowRecorded={onShowRecorded} onResetZoom={onResetZoom} provider={provider} compact={compactCharts && visibleCharts.length > 1} />)}</div>}</>}
     </details>}
   </section>;

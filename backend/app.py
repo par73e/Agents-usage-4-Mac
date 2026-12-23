@@ -180,8 +180,6 @@ def build_dashboard(engine):
     result=subprocess.run([str(NODE),str(builder),'build','--project-dir',str(PROJECT/'web'),'--source'],cwd=PROJECT,capture_output=True,text=True)
     if result.returncode:raise RuntimeError('页面构建失败：'+result.stderr[-1500:]+result.stdout[-1000:])
 
-IDLE_REFRESH_SECONDS=7200
-
 class LogSync:
     """One background scanner per server; manual requests share the same lock.
 
@@ -191,8 +189,11 @@ class LogSync:
     """
     def __init__(self,engine,interval=2):
         self.engine=engine;self.interval=interval;self.lock=threading.RLock()
-        self.stop_event=threading.Event();self.thread=None;self._idle_thread=None;self.refreshing=False
-        self.error=None;self.failures={};self.checked_at=None;self.cached_generation=None;self.cached_snapshot=None
+        self.stop_event=threading.Event();self.thread=None;self.refreshing=False
+        self._last_error=(None,{});self.checked_at=None;self.cached_generation=None;self.cached_snapshot=None
+
+    def set_error(self, error, failures=None):
+        self._last_error=(error,dict(failures or {}))
 
     def refresh_quota(self, provider='antigravity'):
         """Trigger a lightweight non-blocking live quota refresh without scanning logs."""
@@ -207,9 +208,9 @@ class LogSync:
             try:
                 if hasattr(self.engine,'engines'):self.engine.refresh(wait_quota=False,quiet_error=quiet_error)
                 else:self.engine.refresh()
-                self.error=None;self.failures={}
+                self._last_error=(None,{})
             except Exception as exc:
-                self.error=str(exc);self.failures=dict(getattr(exc,'failures',None) or {})
+                self._last_error=(str(exc),dict(getattr(exc,'failures',None) or {}))
             finally:
                 self.checked_at=datetime.now(timezone.utc).isoformat();self.refreshing=False
             return self.status()
@@ -221,8 +222,9 @@ class LogSync:
                 quota_busy=any(provider.get('quota_refreshing') for provider in providers.values())
             else:
                 quota_busy=bool(getattr(self.engine,'quota_refreshing',False))
+            error,failures=self._last_error
             # ``refresh_failures`` names the sources the last scan could not read.
-            return {**status,'refreshing':self.refreshing,'quota_refreshing':quota_busy,'refresh_error':self.error,'refresh_failures':dict(self.failures),
+            return {**status,'refreshing':self.refreshing,'quota_refreshing':quota_busy,'refresh_error':error,'refresh_failures':dict(failures),
                     'checked_at':self.checked_at,'auto_sync':bool(self.thread and self.thread.is_alive()),'poll_interval':self.interval}
 
     def snapshot(self):
@@ -239,26 +241,9 @@ class LogSync:
             while not self.stop_event.wait(self.interval):self.scan()
         self.thread=threading.Thread(target=run,name='codex-log-sync',daemon=True);self.thread.start()
 
-    def start_idle_refresh(self, max_age=IDLE_REFRESH_SECONDS, check_every=60):
-        """Quietly refresh in the background once no sync has occurred for ``max_age`` seconds."""
-        if self._idle_thread and self._idle_thread.is_alive():return
-        self.stop_event.clear()
-        step=max(0.01,min(check_every,max_age))
-        def run():
-            while not self.stop_event.wait(step):
-                last=self.checked_at
-                due=last is None
-                if not due:
-                    try:due=(datetime.now(timezone.utc)-datetime.fromisoformat(last)).total_seconds()>=max_age
-                    except ValueError:due=True
-                if due and not self.refreshing:
-                    self.scan(quiet_error=True)
-        self._idle_thread=threading.Thread(target=run,name='codex-idle-sync',daemon=True);self._idle_thread.start()
-
     def stop(self):
         self.stop_event.set()
         if self.thread:self.thread.join(timeout=5)
-        if self._idle_thread:self._idle_thread.join(timeout=5)
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
@@ -346,16 +331,15 @@ def main():
             statuses=engine.refresh(wait_quota=args.prepare_only)
         except RefreshFailed as exc:
             if server is None:raise
-            server.sync.error=str(exc);server.sync.failures=exc.failures
+            server.sync.set_error(str(exc),exc.failures)
             statuses={name:provider.status for name,provider in engine.engines.items()}
         print('已索引 '+'；'.join(f'{PROVIDER_LABELS[name]} {status["record_count"]} 条响应' for name,status in statuses.items())+'。',flush=True)
         if args.prepare_only:
             (PROJECT/'var/reviewed.json').write_text(json.dumps(export_snapshot(engine,write=True),ensure_ascii=False));return
         server.sync.checked_at=datetime.now(timezone.utc).isoformat()
         if not args.skip_build:build_dashboard(engine)
-        server.sync.start_idle_refresh(max_age=IDLE_REFRESH_SECONDS)
         print(f'打开 http://127.0.0.1:{args.port}',flush=True)
-        print('自动同步模式：切回页面自动同步，超过 2 小时未同步时后台静默同步一次（也可随时手动同步）。',flush=True)
+        print('按需同步模式：仅在打开/切回页面或点击“立即同步”时扫描日志，后台空置时不主动定时刷新。',flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:pass
     finally:

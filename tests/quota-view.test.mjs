@@ -227,7 +227,7 @@ test("the logs' summary is shown for a range that ends before the present, or wi
   assert.equal(accountSummary([account(NOW)],NOW-GAP-1,NOW),null);
   // A range ending within a gap of the present still reaches it.
   assert.equal(accountSummary([account(NOW)],NOW-GAP,NOW).length,1);
-  for(const accounts of [null,undefined,[],[{label:'a',plan:'plus',windows:[]}]])assert.equal(accountSummary(accounts,NOW,NOW),null);
+  for(const accounts of [null,undefined,[],[{label:'a',plan:'plus',windows:[]}],[{label:'a',plan:'plus',windows:[{key:'empty',points:[]}]}]])assert.equal(accountSummary(accounts,NOW,NOW),null);
   // What counts is the newest reading, not the account listed first.
   assert.equal(accountSummary([account(NOW-DAY,'o•••ld@example.com'),account(NOW,'n•••ew@example.com')],NOW,NOW).length,2);
 });

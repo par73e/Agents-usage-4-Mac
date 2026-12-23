@@ -15,7 +15,7 @@ import { post } from "./api.js";
 import { useAccountQuotas } from "./use-live-usage.js";
 import { exact } from "./format.js";
 import { localMinute, presetRange } from "./date-range.js";
-import { PROVIDERS, providerByKey, isProvider, initialView, parseStored, providerIndexes, quotaAvailable, compactionAvailable, coverageNotes, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText, hasNoRecords, withLiveQuotaDiagnostics } from "./providers.js";
+import { PROVIDERS, providerByKey, isProvider, initialView, parseStored, providerIndexes, quotaAvailable, compactionAvailable, coverageNotes, removedNotice, emptySource, emptyResult, rangeForOthers, sharedRangeNotice, syncFailureText, hasNoRecords, withLiveQuotaDiagnostics, isLiveIndexReady } from "./providers.js";
 import codexIcon from "../assets/agents/codex.svg";
 import claudeIcon from "../assets/agents/claude-code.svg";
 import antigravityIcon from "../assets/agents/antigravity.svg";
@@ -92,15 +92,14 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   }, [followNow, relativeKey, localRefresh?.checkedAt, applied.timezone, applied.start, applied.end]);
   // The last used settings are the starting point for a source opened for the first time.
   useEffect(() => { for (const [key, value] of Object.entries({ timezone: applied.timezone, granularity, mode, axis })) write(key, value); }, [applied.timezone, granularity, mode, axis]);
+  const snapshotGen = queries.index_state?.rows?.[0]?.generation;
+  const liveReady = isLiveIndexReady(localRefresh, snapshotGen);
   useEffect(() => {
     // The bundled snapshot can be older than the local index after the page
-    // has been idle. Wait for useLiveUsage to reconcile it before issuing
-    // queries tagged with its old generation.
-    const indexReady = !localRefresh || localRefresh.connected
-      && (!localRefresh.busy || localRefresh.quotaRefreshing)
-      && (!localRefresh.snapshotGeneration || localRefresh.snapshotGeneration === queries.index_state?.rows?.[0]?.generation);
-    if (!indexReady) {
-      setLoading(true);
+    // has been idle. Wait for useLiveUsage and DataAppRuntime to reconcile it
+    // before issuing queries tagged with its old generation.
+    if (!liveReady) {
+      setLoading(!localRefresh?.error);
       setError("");
       return () => { request.current++; setDashboardBusy(false); };
     }
@@ -116,7 +115,7 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
       setZoom(current => changedQuery || current[0] === 0 && current[1] === oldCount - 1
         ? [0, last] : [Math.min(current[0], last), Math.min(current[1], last)]);
       previousQuery.current = queryKey; previousBins.current = data.bins.length;
-      setResult({ ...data, queryKey, evidenceRows: usageRows, quotaEvidenceRows: quotaRows, legacyEvidenceRows: legacyRows });
+      setResult({ ...data, queryKey });
       if (data.removed_ids.length) { setNotice(removedNotice(data.removed_ids.length, noun)); setSelection(s => ({ ...s, ids: data.selected_ids })); }
     }).catch(async e => {
       if (request.current !== current) return;
@@ -131,13 +130,10 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
       setError(e.message);
     }).finally(() => { if (request.current === current) { setLoading(false); setDashboardBusy(false); } });
     return () => { request.current++; setDashboardBusy(false); };
-  }, [provider, noRecords, index?.generation, applied, granularity, includeCompaction, selection, reconcile, followNow, relativeKey, queryKey, localRefresh?.busy, localRefresh?.connected]);
+  }, [provider, noRecords, index?.generation, applied, granularity, includeCompaction, selection, reconcile, followNow, relativeKey, queryKey, liveReady, localRefresh?.error]);
   // Codex counts its compaction calls in or out by its own setting, whichever source is on screen.
   const codexCompaction = provider.key === "codex" ? includeCompaction : parseStored(read("view:codex"))?.includeCompaction ?? true;
-  const liveReady = !localRefresh || localRefresh.connected
-    && (!localRefresh.busy || localRefresh.quotaRefreshing)
-    && (!localRefresh.snapshotGeneration || localRefresh.snapshotGeneration === queries.index_state?.rows?.[0]?.generation);
-  const comparison = usePreviousPeriod({ provider, generation: index?.generation, applied, includeCompaction, selection, reconcile, refreshKey: localRefresh?.checkedAt, ready: liveReady });
+  const comparison = usePreviousPeriod({ provider, generation: index?.generation, applied, includeCompaction, selection, reconcile, refreshKey: localRefresh?.checkedAt, ready: liveReady && !noRecords && Boolean(index?.generation) });
   const agentModels = useAgentModels({ applied, indexes, reconcile, refreshKey: localRefresh?.checkedAt, codexCompaction, ready: liveReady });
   // Magpie reads the balance of each Codex account. Asked beside the first usage query, so the
   // summary is drawn once with the reading, not drawn by the logs and then redrawn.
@@ -148,18 +144,20 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   // A session chosen in the ranking is left alone in the charts; chosen again, all of them come back.
   const pickSession = id => setSelection(current => current.mode === "explicit" && current.ids.length === 1 && current.ids[0] === id ? { mode: "all", ids: [] } : { mode: "explicit", ids: [id] });
   const currentModelKeys = useMemo(() => new Set((plotResult?.models || EMPTY).map(group => group.key)), [plotResult]);
-  const highlightTimer = useRef(0);
-  useEffect(() => () => clearTimeout(highlightTimer.current), []);
+  const highlightTimer = useRef(0), highlightedCard = useRef(null);
+  useEffect(() => () => { clearTimeout(highlightTimer.current); highlightedCard.current?.classList.remove("usage-card-flash"); }, []);
   const jumpToModel = key => {
     const id = modelId(key);
     const card = document.querySelector(`[data-component-id="${CSS.escape(id)}"]`);
     if (!card) return;
+    highlightedCard.current?.classList.remove("usage-card-flash");
     card.scrollIntoView({ behavior: "smooth", block: "center" });
     card.classList.remove("usage-card-flash");
     void card.offsetWidth;
     card.classList.add("usage-card-flash");
+    highlightedCard.current = card;
     clearTimeout(highlightTimer.current);
-    highlightTimer.current = setTimeout(() => card.classList.remove("usage-card-flash"), 1600);
+    highlightTimer.current = setTimeout(() => { card.classList.remove("usage-card-flash"); if (highlightedCard.current === card) highlightedCard.current = null; }, 1600);
   };
   const activeFilterSummary = useMemo(() => {
     if (selection.mode !== "explicit") return null;
@@ -230,15 +228,15 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
         {isZoomed && <span className="usage-zoom-meta">{zoom[1] - zoom[0] + 1} / {result.bins.length} 个时段</span>}
         {isZoomed && <button type="button" className="usage-zoom-reset" onClick={() => setZoom([0, result.bins.length - 1])}>重置缩放</button>}
       </div>}
-      <TotalUsageChart result={plotResult} quiet={quiet} mode={mode} provider={provider} comparison={comparison} onTrimRange={showRange} />
-      {quotaAvailable(index) ? <QuotaCharts provider={provider} index={displayIndex} result={plotResult} zoom={plotZoom} sourceRows={result.quotaEvidenceRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} accountQuotas={accountQuotas} quotaRefreshing={Boolean(localRefresh?.quotaRefreshing)} onRefreshQuota={localRefresh?.refreshQuota} /> : <QuotaUnavailable provider={provider} />}
+      <TotalUsageChart result={plotResult} quiet={quiet} mode={mode} provider={provider} comparison={comparison} onTrimRange={showRange} usageRows={usageRows} legacyRows={legacyRows} />
+      {quotaAvailable(index) ? <QuotaCharts provider={provider} index={displayIndex} result={plotResult} zoom={plotZoom} sourceRows={quotaRows} fullRange={{ start_ms: result.bins[0]?.start_ms, end_ms: result.bins.at(-1)?.end_ms }} onShowRecorded={showRange} onResetZoom={() => setZoom([0, result.bins.length - 1])} accountQuotas={accountQuotas} quotaRefreshing={Boolean(localRefresh?.quotaRefreshing)} onRefreshQuota={localRefresh?.refreshQuota} /> : <QuotaUnavailable provider={provider} />}
       <ModelRanking state={agentModels} provider={provider} merge={mergeVariants} onMergeChange={setMergeVariants} currentModelKeys={currentModelKeys} onJumpModel={jumpToModel} onSelectProvider={onProviderChange} />
       <SessionRanking options={result.options || EMPTY} selection={selection} provider={provider} onSelect={pickSession} timezone={zone} />
       {result.models.length ? <section className="usage-models-section" aria-label="各模型用量">
         <div className="usage-section-head"><h2>各模型用量</h2><span className="usage-section-count">{modelCount}</span>
           <div className="usage-section-tools"><Switch label="合并不同写法" checked={mergeVariants} onChange={setMergeVariants} size="compact" /><Switch label="紧凑显示" checked={compactModels} onChange={setCompactModels} size="compact" /></div></div>
         <SortableRegion id="usage-models" variant="freeform" className={compactModels ? "usage-models is-compact" : "usage-models"} authoredRevision={2}>
-          {plotResult.models.map(group => <ModelChart id={modelId(group.key)} key={group.key + mode} group={group} result={plotResult} provider={provider} mode={mode} axis={axis} compact={compactModels} merge={mergeVariants} usageRows={result.evidenceRows} />)}
+          {plotResult.models.map(group => <ModelChart id={modelId(group.key)} key={group.key + mode} group={group} result={plotResult} provider={provider} mode={mode} axis={axis} compact={compactModels} merge={mergeVariants} usageRows={usageRows} />)}
         </SortableRegion>
       </section> : empty && <div className="usage-empty"><h2>{empty.title}</h2><p>{empty.body}</p>{selection.mode === "explicit" && <Button onClick={() => setSelection({ mode: "all", ids: [] })}>全选当前时间候选</Button>}</div>}
     </div>}
@@ -247,12 +245,41 @@ function ProviderPane({ provider, index, indexes, queries, setDashboardBusy, loc
   </>;
 }
 
+class DashboardErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  componentDidUpdate(prevProps) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
+  }
+  render() {
+    if (this.state.error) {
+      return <section className="usage-empty" role="alert">
+        <h2>页面渲染遇到异常</h2>
+        <p>{this.state.error?.message || "界面状态与最新数据版本不一致，已拦截白屏崩溃。"}</p>
+        <div style={{ display: "flex", gap: "10px", justifyContent: "center", marginTop: "12px" }}>
+          <Button onClick={() => this.setState({ error: null })}>重试恢复</Button>
+          <Button onClick={() => window.location.reload()}>重新载入页面</Button>
+        </div>
+      </section>;
+    }
+    return this.props.children;
+  }
+}
+
 export function DashboardContent() {
   const { queries, setDashboardBusy, localRefresh } = useDataApp();
   const [provider, setProvider] = useState(() => { const saved = read("provider"); return isProvider(saved) ? saved : "codex"; });
   const workspace = useRef(null), refocus = useRef(false);
   const indexes = useMemo(() => providerIndexes(queries), [queries]);
   const current = providerByKey[provider];
+  const resetKey = `${current.key}:${queries.index_state?.rows?.[0]?.generation || ""}`;
   // Switching replaces the pane below, button included. Put keyboard focus back
   // on the newly selected platform so Tab order continues from where it was.
   useEffect(() => {
@@ -261,7 +288,9 @@ export function DashboardContent() {
     workspace.current?.querySelector('[data-provider-switch] [aria-pressed="true"]')?.focus();
   }, [provider]);
   return <article className="usage-workspace" ref={workspace}>
-    <ProviderPane key={current.key} provider={current} index={indexes[current.key]} indexes={indexes} queries={queries} setDashboardBusy={setDashboardBusy} localRefresh={localRefresh}
-      onProviderChange={key => { if (key !== provider) { write("provider", key); refocus.current = true; setProvider(key); } }} />
+    <DashboardErrorBoundary resetKey={resetKey}>
+      <ProviderPane key={current.key} provider={current} index={indexes[current.key]} indexes={indexes} queries={queries} setDashboardBusy={setDashboardBusy} localRefresh={localRefresh}
+        onProviderChange={key => { if (key !== provider) { write("provider", key); refocus.current = true; setProvider(key); } }} />
+    </DashboardErrorBoundary>
   </article>;
 }
